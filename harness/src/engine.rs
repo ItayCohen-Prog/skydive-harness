@@ -131,7 +131,7 @@ async fn drive(
         } else {
             return Ok(Outcome::Finished);
         }
-        trace.record(Event::Applied)?;
+        trace.record(Event::Applied {})?;
         history.push(call);
     }
     Ok(Outcome::StepLimit)

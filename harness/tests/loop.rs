@@ -114,7 +114,7 @@ fn hostile_label_cannot_grant_authority() {
     assert!(!result.status.success());
     let mut count = 0;
     let report = replay(&dir.path().join("runs/injection.jsonl"), |r| {
-        if matches!(r.event, skydive_harness::trace::Event::Applied) {
+        if matches!(r.event, skydive_harness::trace::Event::Applied {}) {
             count += 1;
         }
     })
@@ -247,6 +247,7 @@ fn replay_fails_closed_on_corrupt_or_unauthorized_history() {
         text.replace("\"verdict\":\"allow\"", "\"verdict\":\"ask\""),
         text.replace("\"editable\":true", "\"editable\":false"),
         text.replace("\"finished\"", "\"denied\""),
+        text.replace(r#""type":"applied""#, r#""type":"applied","tool":"wait""#),
         text.trim_end().to_owned(),
         format!("{text}{text}"),
     ] {

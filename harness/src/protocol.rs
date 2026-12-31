@@ -60,6 +60,13 @@ pub struct Node {
 }
 
 impl Node {
+    pub(crate) fn action_index(&self, name: &str) -> Result<usize> {
+        let mut indices = self.actions.iter().enumerate().filter(|(_, a)| *a == name);
+        let (index, _) = indices.next().context("Unavailable action")?;
+        ensure!(indices.next().is_none(), "Ambiguous action");
+        Ok(index)
+    }
+
     pub fn new(step: u32, index: usize, role: &str, name: &str) -> Self {
         Self {
             id: step * 1000 + index as u32,
@@ -109,7 +116,7 @@ impl Call {
             .context("Unknown or stale node ID")?;
         match self {
             Self::Invoke { action, .. } => {
-                ensure!(target.actions.contains(action), "Unavailable action")
+                target.action_index(action)?;
             }
             Self::SetText { .. } => ensure!(target.editable, "Node is not editable"),
             _ => unreachable!(),

@@ -236,7 +236,7 @@ fn playback(path: &Path, json: bool) -> Result<()> {
             Event::Gate { verdict, permitted } => {
                 println!("Policy {verdict:?} · permitted {permitted}")
             }
-            Event::Applied => println!("Applied"),
+            Event::Applied {} => println!("Applied"),
             Event::End { outcome } => println!("{outcome:?}"),
         }
     })?;

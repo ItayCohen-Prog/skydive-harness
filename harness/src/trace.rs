@@ -32,7 +32,7 @@ pub enum Event {
     Observe { step: u32, view: Observation },
     Propose { call: Call },
     Gate { verdict: Verdict, permitted: bool },
-    Applied,
+    Applied {},
     End { outcome: Outcome },
 }
 
@@ -230,7 +230,7 @@ pub fn replay(path: &Path, mut visit: impl FnMut(&Record)) -> Result<Report> {
                     Phase::End(Outcome::Denied)
                 }
             }
-            (Phase::Apply, Event::Applied) => {
+            (Phase::Apply, Event::Applied {}) => {
                 let applied = call.take().unwrap();
                 if let Some(f) = &mut fixture
                     && !matches!(applied, Call::Wait {})

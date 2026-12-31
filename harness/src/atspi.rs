@@ -309,13 +309,7 @@ impl Desktop for Linux {
         let path = &paths[index];
         let accepted: bool = match call {
             Call::Invoke { action, .. } => {
-                let mut indices = target
-                    .actions
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, a)| *a == action);
-                let (i, _) = indices.next().context("Missing action")?;
-                ensure!(indices.next().is_none(), "Ambiguous action");
+                let i = target.action_index(action)?;
                 let proxy = proxy(&self.bus, &self.owner, path, ACTION).await?;
                 ensure!(std::time::Instant::now() < deadline, "Action expired");
                 proxy.call("DoAction", &(i as i32,)).await?

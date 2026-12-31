@@ -176,7 +176,7 @@ def test(binary, case=None, options=None):
     assert "private-" not in Path("write.jsonl").read_text()
     playback = subprocess.check_output([binary, "replay", "write.jsonl", "--json"], env={})
     assert json.loads(playback.splitlines()[-1])["replay"]["outcome"] == "finished"
-    for damage in ("owner", "app", "inactive", "parent", "role"):
+    for damage in ("owner", "app", "inactive", "parent", "role", "ambiguous"):
         records = [json.loads(line) for line in Path("write.jsonl").read_text().splitlines()]
         view = records[1]["event"]["view"]
         title = node(view, "Title")
@@ -190,6 +190,17 @@ def test(binary, case=None, options=None):
             title.pop("parent")
         elif damage == "role":
             title["role"] = "password text"
+        elif damage == "ambiguous":
+            # GTK's action names can be localized. Duplicate the exact
+            # action used by the proposal in its own snapshot.
+            for row, following in zip(records, records[1:]):
+                if row["event"]["type"] == "observe" and following["event"]["call"]["tool"] == "invoke":
+                    call = following["event"]["call"]
+                    target = next(n for n in row["event"]["view"]["nodes"] if n["id"] == call["id"])
+                    target["actions"].append(call["action"])
+                    break
+            else:
+                raise AssertionError("Missing invocation")
         Path("invalid.jsonl").write_text("".join(json.dumps(row) + "\n" for row in records))
         bad = subprocess.run([binary, "replay", "invalid.jsonl"], env={}, capture_output=True)
         assert bad.returncode == 1 and b"replay" not in bad.stdout, damage
