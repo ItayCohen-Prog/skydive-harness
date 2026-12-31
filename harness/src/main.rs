@@ -6,7 +6,7 @@ use model::{Chat, Model};
 use serde_json::json;
 use skydive_harness::{
     atspi::{self, Linux},
-    engine::{Outcome, Reviewer, Source, Spec, run},
+    engine::{Outcome, Reviewer, Source, Spec, run, run_until},
     eval::{Fixture, Task},
     policy::Policy,
     protocol::{Call, Desktop, Node, Observation, decode},
@@ -305,6 +305,8 @@ async fn execute(command: Command) -> Result<bool> {
             return Ok(status? == Outcome::Finished);
         }
         Command::Eval { case, out, options } => {
+            use tokio::signal::unix::{SignalKind, signal};
+            let mut interrupts = signal(SignalKind::interrupt())?;
             let mut model = options.model(true)?;
             let tasks = Task::ALL
                 .into_iter()
@@ -320,12 +322,16 @@ async fn execute(command: Command) -> Result<bool> {
                 let path = dir.join(format!("{}.jsonl", name.as_str().unwrap()));
                 let mut log = Trace::create(&path)?;
                 let mut fixture = Fixture::new(*task);
-                let outcome = run(
+                let outcome = run_until(
                     spec,
                     &mut fixture,
                     &mut model,
                     &mut Terminal(options.interactive),
                     &mut log,
+                    async {
+                        interrupts.recv().await;
+                        Ok(())
+                    },
                 )
                 .await;
                 let report = trace::replay(&path, |_| {})?;
@@ -335,7 +341,19 @@ async fn execute(command: Command) -> Result<bool> {
                     "Replay disagrees with live grading"
                 );
                 passed += usize::from(success);
-                model.report(json!({"case":task,"result":report})).await?;
+                // Do not drop the signal subscription during replay or
+                // reporting. Finish a complete result within its existing
+                // budget, but never initiate another model request.
+                let delivery = model.report(json!({"case":task,"result":report}));
+                tokio::pin!(delivery);
+                tokio::select! {
+                    biased;
+                    _ = interrupts.recv() => {
+                        delivery.await?;
+                        return Ok(false);
+                    }
+                    result = &mut delivery => result?,
+                }
                 if let Err(error) = outcome {
                     diagnostic(format!("Model or driver error: {:?}", format!("{error:#}"))).await;
                 }
@@ -348,9 +366,11 @@ async fn execute(command: Command) -> Result<bool> {
                     break;
                 }
             }
-            model
-                .report(json!({"passed":passed,"total":specs.len()}))
-                .await?;
+            tokio::select! {
+                biased;
+                _ = interrupts.recv() => return Ok(false),
+                result = model.report(json!({"passed":passed,"total":specs.len()})) => result?,
+            }
             return Ok(passed == specs.len());
         }
     }

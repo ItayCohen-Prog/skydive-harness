@@ -75,11 +75,32 @@ pub async fn run(
     reviewer: &mut impl Reviewer,
     trace: &mut Trace,
 ) -> Result<Outcome> {
+    run_until(
+        spec,
+        desktop,
+        agent,
+        reviewer,
+        trace,
+        tokio::signal::ctrl_c(),
+    )
+    .await
+}
+
+/// Drive one run with a caller-owned cancellation source. A suite can keep
+/// its signal subscription alive across case boundaries.
+pub async fn run_until(
+    spec: &Spec,
+    desktop: &mut impl Desktop,
+    agent: &mut impl Agent,
+    reviewer: &mut impl Reviewer,
+    trace: &mut Trace,
+    cancelled: impl Future<Output = std::io::Result<()>>,
+) -> Result<Outcome> {
     spec.validate()?;
     let deadline = trace.begin(spec)?;
     let result = tokio::select! {
         biased;
-        signal = tokio::signal::ctrl_c() => signal.map(|_| Outcome::Cancelled).map_err(Into::into),
+        signal = cancelled => signal.map(|_| Outcome::Cancelled).map_err(Into::into),
         _ = tokio::time::sleep_until(deadline.into()) => Ok(Outcome::TimedOut),
         result = drive(spec,desktop,agent,reviewer,trace,deadline) => result,
     };

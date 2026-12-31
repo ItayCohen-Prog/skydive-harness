@@ -105,7 +105,8 @@ A suite ends with `passed` and `total`. Check the exit code too. Invalid input,
 denial, cancellation, exhausted limits and failed grades all return nonzero.
 The default budget is 16 calls and 120 seconds per task, including review.
 Limits are 100 calls and 3,600 seconds. A timeout, cancellation, or model or driver error stops the suite.
-A malformed message never carries over into the next task. Diagnostics
+A malformed message never carries over into the next task. Ctrl-C during
+report delivery leaves the finished case intact and can omit the suite total. Diagnostics
 are bounded and may be dropped if stderr stalls. Timeouts cannot undo an already issued action.
 If the reader stops draining stdout, a cancelled or timed-out turn can
 leave a partial line. The CLI then omits the report, returns nonzero and

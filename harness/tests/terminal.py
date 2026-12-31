@@ -41,6 +41,41 @@ def stalled_output(binary, cancel):
     assert json.loads(last)["event"] == {"type": "end", "outcome": out}
 
 
+def interrupt_between_cases(binary):
+    # Hold the completed case's report behind a full pipe. Interrupt before
+    # draining it, after the first trace has been closed.
+    read_fd, write_fd = os.pipe()
+    try:
+        size = fcntl.fcntl(write_fd, fcntl.F_SETPIPE_SZ, 4096)
+        with subprocess.Popen([binary, "eval", "--stdio", "--out", "between", "--seconds", "5"],
+                              stdin=subprocess.PIPE, stdout=write_fd) as proc:
+            try:
+                assert json.loads(os.read(read_fd, size))["step"] == 1
+                assert os.write(write_fd, b"x" * size) == size
+                proc.stdin.write(b'{"tool":"finish","summary":"Done"}\n')
+                proc.stdin.flush()
+                trace = Path("between/draft.jsonl")
+                deadline = time.monotonic() + 2
+                while b'"type":"end"' not in trace.read_bytes():
+                    assert time.monotonic() < deadline
+                    time.sleep(.005)
+                proc.send_signal(signal.SIGINT)
+                time.sleep(.06)
+                assert os.read(read_fd, size) == b"x" * size
+                assert proc.wait(timeout=2) == 1
+                assert json.loads(os.read(read_fd, size))["case"] == "draft"
+                assert list(trace.parent.iterdir()) == [trace]
+                replay = subprocess.check_output([binary, "replay", trace, "--json"], env={})
+                assert json.loads(replay.splitlines()[-1])["replay"]["outcome"] == "finished"
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    finally:
+        os.close(write_fd)
+        os.close(read_fd)
+    print("PASS  Ctrl-C while reporting preserves the completed trace and stops the suite")
+
+
 def model_errors(binary):
     # The valid suffix of one oversized line must never act on another case.
     suffix = b'{"tool":"set_text","id":1000,"text":"Hello draft"}\n'
@@ -72,6 +107,7 @@ def model_errors(binary):
 
 def test(binary, work):
     model_errors(binary)
+    interrupt_between_cases(binary)
     Path("ask.json").write_text('{"default":"ask"}')
     master, slave = pty.openpty()
 
