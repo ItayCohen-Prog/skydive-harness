@@ -2,6 +2,43 @@
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+/// Decode the named JSON protocol, rejecting positional arrays for structs.
+///
+/// Serde also accepts sequences for many derived structs and tagged enums.
+/// Decode the original bytes directly to retain duplicate-field errors. Then
+/// compare the container shapes of supplied fields with the wire schema the
+/// typed value emits. Omitted defaults and unrelated provider metadata are OK.
+pub fn decode<T: serde::de::DeserializeOwned + Serialize>(bytes: &[u8]) -> Result<T> {
+    use serde_json::Value;
+
+    fn matches_shape(schema: &Value, input: &Value) -> bool {
+        match (schema, input) {
+            (Value::Object(fields), Value::Object(object)) => fields.iter().all(|(key, field)| {
+                object
+                    .get(key)
+                    .is_none_or(|value| matches_shape(field, value))
+            }),
+            (Value::Array(items), Value::Array(values)) => {
+                items.len() == values.len()
+                    && items
+                        .iter()
+                        .zip(values)
+                        .all(|(item, value)| matches_shape(item, value))
+            }
+            (Value::Object(_) | Value::Array(_), _) => false,
+            _ => true,
+        }
+    }
+
+    let parsed: T = serde_json::from_slice(bytes)?;
+    let input = serde_json::from_slice(bytes)?;
+    ensure!(
+        matches_shape(&serde_json::to_value(&parsed)?, &input),
+        "Expected named JSON objects"
+    );
+    Ok(parsed)
+}
+
 pub const MAX_NODES: usize = 256;
 pub const MAX_STEPS: u32 = 100;
 pub const MAX_TEXT: usize = 4096;

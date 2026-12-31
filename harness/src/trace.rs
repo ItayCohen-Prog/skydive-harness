@@ -147,7 +147,7 @@ pub fn replay(path: &Path, mut visit: impl FnMut(&Record)) -> Result<Report> {
             line.ends_with(b"\n"),
             "Incomplete or oversized trace at record {seq}"
         );
-        let record: Record = serde_json::from_slice(&line).context("Malformed trace record")?;
+        let record: Record = crate::protocol::decode(&line).context("Malformed trace record")?;
         ensure!(
             seq == record.seq && record.elapsed_us >= last,
             "Invalid sequence or time at record {seq}"

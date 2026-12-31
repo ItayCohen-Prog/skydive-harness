@@ -155,6 +155,36 @@ fn reject_stale_ids_unknown_fields_wrong_capabilities_and_batches() {
 }
 
 #[test]
+fn positional_arrays_never_reach_authorization_or_dispatch() {
+    let dir = tempdir().unwrap();
+    let out = send(
+        dir.path(),
+        &["--case", "draft"],
+        "[\"set_text\",1000,\"Monday notes\"]\n[\"finish\",\"done\"]\n",
+    );
+    assert!(!out.status.success());
+    let path = dir.path().join("runs/draft.jsonl");
+    let events = lines(&fs::read(&path).unwrap());
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[2]["event"], json!({"type":"end","outcome":"error"}));
+    assert_eq!(replay(&path, |_| {}).unwrap().outcome, Outcome::Error);
+    for bad in [
+        r#"["deny",[["set_text","Notebook","entry","Title",null,"allow"]]]"#,
+        r#"{"default":"deny","rules":[["set_text","Notebook","entry","Title",null,"allow"]]}"#,
+        r#"{"default":"deny","default":"ask"}"#,
+    ] {
+        fs::write(dir.path().join("policy"), bad).unwrap();
+        let output = cli(dir.path())
+            .args(["eval", "--policy", "policy", "--out", "invalid"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Invalid policy"));
+        assert!(!dir.path().join("invalid").exists());
+    }
+}
+
+#[test]
 fn budget_exhaustion_and_stalled_model_leave_terminal_events() {
     let dir = tempdir().unwrap();
     let out = send(

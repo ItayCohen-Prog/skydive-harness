@@ -9,7 +9,7 @@ use skydive_harness::{
     engine::{Outcome, Reviewer, Source, Spec, run},
     eval::{Fixture, Task},
     policy::Policy,
-    protocol::{Call, Desktop, Node, Observation},
+    protocol::{Call, Desktop, Node, Observation, decode},
     trace::{self, Event, Trace},
 };
 use std::{
@@ -118,10 +118,10 @@ impl Options {
                 let mut data = Vec::new();
                 fs::File::open(path)?.take(65537).read_to_end(&mut data)?;
                 ensure!(data.len() <= 65536, "Policy exceeds 64 KiB");
-                serde_json::from_slice(&data).context("Invalid policy")?
+                decode(&data).context("Invalid policy")?
             }
             None if matches!(source, Source::Fixture(_)) => {
-                serde_json::from_str(include_str!("../examples/fixture-policy.json"))?
+                decode(include_bytes!("../examples/fixture-policy.json"))?
             }
             None => Policy::default(),
         };

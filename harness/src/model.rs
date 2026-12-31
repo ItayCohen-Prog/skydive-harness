@@ -2,11 +2,11 @@
 //! Inference never receives a policy, D-Bus address or approval channel.
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Client, Url, redirect};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use skydive_harness::{
     eval::Reference,
-    protocol::{Agent, Call, Turn},
+    protocol::{Agent, Call, Turn, decode},
 };
 use std::{
     fs::File,
@@ -102,37 +102,37 @@ impl Chat {
 // Fixed-size arrays reject both empty replies and batches. Deserialize
 // directly so duplicate fields are errors, before conversion to a JSON map
 // could silently select the last value.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Reply {
     choices: [Choice; 1],
     error: Option<Value>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Choice {
     finish_reason: String,
     message: Message,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Message {
     refusal: Option<Value>,
     tool_calls: [ToolCall; 1],
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct ToolCall {
     r#type: String,
     function: Function,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Function {
     name: String,
     arguments: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Arguments {
     Invoke { id: u32, action: String },
@@ -142,8 +142,8 @@ enum Arguments {
 }
 
 fn parse_response(bytes: &[u8]) -> Result<Call> {
-    let reply: Reply = serde_json::from_slice(bytes)
-        .map_err(|_| anyhow::anyhow!("Expected one Chat Completions tool call"))?;
+    let reply: Reply =
+        decode(bytes).map_err(|_| anyhow::anyhow!("Expected one Chat Completions tool call"))?;
     let [choice] = reply.choices;
     ensure!(
         reply.error.is_none()
@@ -153,11 +153,7 @@ fn parse_response(bytes: &[u8]) -> Result<Call> {
     );
     let [call] = choice.message.tool_calls;
     ensure!(call.r#type == "function", "Expected a function call");
-    ensure!(
-        call.function.arguments.trim_start().starts_with('{'),
-        "Expected named arguments"
-    );
-    let args: Arguments = serde_json::from_str(&call.function.arguments)
+    let args: Arguments = decode(call.function.arguments.as_bytes())
         .map_err(|_| anyhow::anyhow!("Invalid tool arguments"))?;
     match (call.function.name.as_str(), args) {
         ("invoke", Arguments::Invoke { id, action }) => Ok(Call::Invoke { id, action }),
@@ -258,7 +254,7 @@ impl Agent for Model {
                     if !bytes.ends_with(b"\n") {
                         bail!("Model pipe closed or exceeded 64 KiB")
                     }
-                    serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("Invalid tool call"))
+                    decode(&bytes).map_err(|_| anyhow::anyhow!("Invalid tool call"))
                 })
                 .await?
             }
@@ -279,6 +275,15 @@ mod tests {
             let mut invalid = reply.clone();
             invalid["choices"][0]["finish_reason"] = json!(reason);
             assert!(parse(&invalid).is_err());
+        }
+        for malformed in [
+            json!([
+                [["tool_calls", [null, [["function", ["wait", "{}"]]]]]],
+                null
+            ]),
+            json!({"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"type":"function","function":["wait","{}"]}]}}]}),
+        ] {
+            assert!(parse(&malformed).is_err());
         }
         let mut refusal = reply.clone();
         refusal["choices"][0]["message"]["refusal"] = json!("Cannot do this");

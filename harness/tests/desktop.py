@@ -176,7 +176,7 @@ def test(binary, case=None, options=None):
     assert "private-" not in Path("write.jsonl").read_text()
     playback = subprocess.check_output([binary, "replay", "write.jsonl", "--json"], env={})
     assert json.loads(playback.splitlines()[-1])["replay"]["outcome"] == "finished"
-    for damage in ("owner", "app", "inactive", "parent", "role", "ambiguous"):
+    for damage in ("owner", "app", "inactive", "parent", "role", "ambiguous", "positional"):
         records = [json.loads(line) for line in Path("write.jsonl").read_text().splitlines()]
         view = records[1]["event"]["view"]
         title = node(view, "Title")
@@ -190,6 +190,9 @@ def test(binary, case=None, options=None):
             title.pop("parent")
         elif damage == "role":
             title["role"] = "password text"
+        elif damage == "positional":
+            root = view["nodes"][0]
+            view["nodes"][0] = [root["id"], None, root["role"], root["name"], [], False, root.get("states", [])]
         elif damage == "ambiguous":
             # GTK's action names can be localized. Duplicate the exact
             # action used by the proposal in its own snapshot.
