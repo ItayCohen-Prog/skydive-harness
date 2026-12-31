@@ -290,7 +290,13 @@ impl Desktop for Linux {
         Ok(view)
     }
 
-    async fn execute(&mut self, step: u32, view: &Observation, call: &Call) -> Result<()> {
+    async fn execute(
+        &mut self,
+        step: u32,
+        view: &Observation,
+        call: &Call,
+        deadline: std::time::Instant,
+    ) -> Result<()> {
         let target = call.target(view)?.context("Expected a widget")?;
         let index = view.nodes.iter().position(|n| n.id == target.id).unwrap();
         let (current, paths) = timeout(SCAN, self.scan(step))
@@ -310,16 +316,14 @@ impl Desktop for Linux {
                     .filter(|(_, a)| *a == action);
                 let (i, _) = indices.next().context("Missing action")?;
                 ensure!(indices.next().is_none(), "Ambiguous action");
-                proxy(&self.bus, &self.owner, path, ACTION)
-                    .await?
-                    .call("DoAction", &(i as i32,))
-                    .await?
+                let proxy = proxy(&self.bus, &self.owner, path, ACTION).await?;
+                ensure!(std::time::Instant::now() < deadline, "Action expired");
+                proxy.call("DoAction", &(i as i32,)).await?
             }
             Call::SetText { text, .. } => {
-                proxy(&self.bus, &self.owner, path, EDITABLE)
-                    .await?
-                    .call("SetTextContents", &(text.as_str(),))
-                    .await?
+                let proxy = proxy(&self.bus, &self.owner, path, EDITABLE).await?;
+                ensure!(std::time::Instant::now() < deadline, "Edit expired");
+                proxy.call("SetTextContents", &(text.as_str(),)).await?
             }
             _ => bail!("Expected a widget operation"),
         };

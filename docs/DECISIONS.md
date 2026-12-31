@@ -92,6 +92,14 @@ Real app playback reconstructs the recorded timeline only. Never reopen the
 bus, invoke a model or treat historical approval as a permission. The trace is
 a private debugging artifact. It carries no signature.
 
+The recorder and replayer use the same monotonic deadline from the header,
+including terminal review and the final target check. A timer alone can
+miss synchronous work that crosses the deadline between polls, as described
+in [Tokio's timeout documentation](https://docs.rs/tokio/latest/tokio/time/fn.timeout.html).
+Check the clock before dispatch and when recording an outcome. A late
+response cannot become a passing score. The app might still have received
+an earlier request, so a timeout never implies rollback.
+
 ## Grade final state separately from the agent
 
 [OSWorld](https://github.com/xlang-ai/OSWorld) resets environments and uses

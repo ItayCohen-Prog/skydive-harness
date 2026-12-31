@@ -12,7 +12,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 const MAX_LINE: u64 = 1024 * 1024;
@@ -39,6 +39,7 @@ pub enum Event {
 pub struct Trace {
     file: File,
     start: Instant,
+    limit: Duration,
     seq: u32,
 }
 
@@ -53,14 +54,49 @@ impl Trace {
         Ok(Self {
             file,
             start: Instant::now(),
+            limit: Duration::ZERO,
             seq: 0,
         })
     }
 
+    pub(crate) fn begin(&mut self, spec: &Spec) -> Result<Instant> {
+        ensure!(self.seq == 0, "Cannot reuse a trace");
+        self.start = Instant::now();
+        self.limit = Duration::from_secs(spec.seconds.into());
+        self.write(
+            Duration::ZERO,
+            Event::Start {
+                version: 1,
+                spec: spec.clone(),
+            },
+        )?;
+        Ok(self.start + self.limit)
+    }
+
     pub(crate) fn record(&mut self, event: Event) -> Result<()> {
+        let elapsed = self.start.elapsed();
+        ensure!(elapsed < self.limit, "Run deadline reached");
+        self.write(elapsed, event)
+    }
+
+    pub(crate) fn finish(&mut self, result: Result<Outcome>) -> Result<Outcome> {
+        // A synchronous operation can cross the deadline without yielding to
+        // the timer. Classify using the exact instant recorded in the trace.
+        let elapsed = self.start.elapsed();
+        let result = if elapsed >= self.limit {
+            Ok(Outcome::TimedOut)
+        } else {
+            result
+        };
+        let outcome = result.as_ref().copied().unwrap_or(Outcome::Error);
+        self.write(elapsed, Event::End { outcome })?;
+        result
+    }
+
+    fn write(&mut self, elapsed: Duration, event: Event) -> Result<()> {
         let record = Record {
             seq: self.seq,
-            elapsed_us: self.start.elapsed().as_micros() as u64,
+            elapsed_us: elapsed.as_micros() as u64,
             event,
         };
         let mut line = serde_json::to_vec(&record)?;
@@ -100,6 +136,7 @@ pub fn replay(path: &Path, mut visit: impl FnMut(&Record)) -> Result<Report> {
     let mut call = None;
     let mut steps = 0;
     let mut last = 0;
+    let mut deadline = None;
     for seq in 0.. {
         let mut line = Vec::new();
         reader
@@ -116,6 +153,18 @@ pub fn replay(path: &Path, mut visit: impl FnMut(&Record)) -> Result<Report> {
             "Invalid sequence or time at record {seq}"
         );
         last = record.elapsed_us;
+        if let Some(end) = deadline {
+            let timeout = matches!(
+                record.event,
+                Event::End {
+                    outcome: Outcome::TimedOut
+                }
+            );
+            ensure!(
+                timeout == (last >= end),
+                "Inconsistent deadline at record {seq}"
+            );
+        }
         visit(&record);
         phase = match (&phase, record.event) {
             (
@@ -126,6 +175,10 @@ pub fn replay(path: &Path, mut visit: impl FnMut(&Record)) -> Result<Report> {
                 },
             ) => {
                 config.validate()?;
+                deadline = Some(
+                    last.checked_add(u64::from(config.seconds) * 1_000_000)
+                        .context("Overflowing deadline")?,
+                );
                 if let Source::Fixture(task) = config.source {
                     fixture = Some(Fixture::new(task));
                 }
@@ -193,12 +246,10 @@ pub fn replay(path: &Path, mut visit: impl FnMut(&Record)) -> Result<Report> {
             (phase, Event::End { outcome }) => {
                 match phase {
                     Phase::Start => bail!("Missing trace header"),
+                    _ if outcome == Outcome::TimedOut => (),
                     Phase::End(expected) => ensure!(outcome == *expected, "Unexpected outcome"),
                     _ => ensure!(
-                        matches!(
-                            outcome,
-                            Outcome::Cancelled | Outcome::TimedOut | Outcome::Error
-                        ),
+                        matches!(outcome, Outcome::Cancelled | Outcome::Error),
                         "Premature end"
                     ),
                 }

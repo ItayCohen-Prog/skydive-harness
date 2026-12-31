@@ -119,7 +119,7 @@ impl Call {
 }
 
 /// Each successful call is followed by a fresh observation. Implementations
-/// must check target identity again before dispatching to a mutable desktop.
+/// must check target identity and deadline again before dispatch.
 pub trait Desktop {
     fn observe(&mut self, step: u32) -> impl Future<Output = Result<Observation>>;
     fn execute(
@@ -127,6 +127,7 @@ pub trait Desktop {
         step: u32,
         view: &Observation,
         call: &Call,
+        deadline: std::time::Instant,
     ) -> impl Future<Output = Result<()>>;
 }
 

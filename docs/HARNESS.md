@@ -158,7 +158,13 @@ in labels, tasks or arguments can still be recorded. There is no automatic
 expiry or encryption. Delete individual files when no longer needed.
 
 Each version-1 record has a zero-based sequence, monotonic microseconds
-since trace creation and an event. A run starts with its configuration.
+since the run started and an event. A run starts with its configuration.
+The budget starts at the header timestamp. All following records must
+precede the deadline, except a terminal `timed_out` record, which must
+be at or after it. Timestamps round down to whole microseconds with no
+extra grace period. Startup discovery and final report delivery are outside
+this budget. Replay also checks owner syntax, root identity, ancestry,
+widget states and action availability on AT-SPI recordings.
 Each observation is followed by a proposal, a gate for mutations and an
 applied event on success. Finish, denial or failure ends the stream. A gate
 without an applied event does not prove whether a remote app acted. Inspect

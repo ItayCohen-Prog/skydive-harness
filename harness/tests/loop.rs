@@ -193,6 +193,41 @@ fn budget_exhaustion_and_stalled_model_leave_terminal_events() {
 }
 
 #[test]
+fn replay_enforces_the_deadline_from_the_start_event() {
+    let dir = tempdir().unwrap();
+    let output = cli(dir.path())
+        .args(["eval", "--case", "draft", "--out", "runs", "--seconds", "1"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let path = dir.path().join("runs/draft.jsonl");
+    let records = lines(&fs::read(&path).unwrap());
+    let write = |events: &[Value]| {
+        let mut data = Vec::new();
+        for event in events {
+            writeln!(data, "{event}").unwrap();
+        }
+        fs::write(&path, data).unwrap();
+        replay(&path, |_| {})
+    };
+    let mut late = records.clone();
+    for record in &mut late[2..] {
+        record["elapsed_us"] = json!(record["elapsed_us"].as_u64().unwrap() + 50_000_000);
+    }
+    assert!(write(&late).is_err());
+    let mut edge = records;
+    let deadline = edge[0]["elapsed_us"].as_u64().unwrap() + 1_000_000;
+    edge.last_mut().unwrap()["elapsed_us"] = json!(deadline - 1);
+    assert_eq!(write(&edge).unwrap().passed, Some(true));
+    edge.last_mut().unwrap()["elapsed_us"] = json!(deadline);
+    assert!(write(&edge).is_err());
+    edge.last_mut().unwrap()["event"]["outcome"] = json!("timed_out");
+    assert_eq!(write(&edge).unwrap().passed, Some(false));
+    edge.last_mut().unwrap()["elapsed_us"] = json!(deadline - 1);
+    assert!(write(&edge).is_err());
+}
+
+#[test]
 fn replay_fails_closed_on_corrupt_or_unauthorized_history() {
     let dir = tempdir().unwrap();
     assert!(

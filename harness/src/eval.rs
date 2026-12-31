@@ -125,8 +125,18 @@ impl Desktop for Fixture {
     async fn observe(&mut self, step: u32) -> Result<Observation> {
         Ok(self.snapshot(step))
     }
-    async fn execute(&mut self, step: u32, view: &Observation, call: &Call) -> Result<()> {
+    async fn execute(
+        &mut self,
+        step: u32,
+        view: &Observation,
+        call: &Call,
+        deadline: std::time::Instant,
+    ) -> Result<()> {
         ensure!(*view == self.snapshot(step), "Stale fixture");
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "Fixture action expired"
+        );
         self.apply(view, call)
     }
 }

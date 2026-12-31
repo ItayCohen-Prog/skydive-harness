@@ -76,20 +76,14 @@ pub async fn run(
     trace: &mut Trace,
 ) -> Result<Outcome> {
     spec.validate()?;
-    trace.record(Event::Start {
-        version: 1,
-        spec: spec.clone(),
-    })?;
+    let deadline = trace.begin(spec)?;
     let result = tokio::select! {
         biased;
         signal = tokio::signal::ctrl_c() => signal.map(|_| Outcome::Cancelled).map_err(Into::into),
-        _ = tokio::time::sleep(Duration::from_secs(spec.seconds.into())) => Ok(Outcome::TimedOut),
-        result = drive(spec,desktop,agent,reviewer,trace) => result,
+        _ = tokio::time::sleep_until(deadline.into()) => Ok(Outcome::TimedOut),
+        result = drive(spec,desktop,agent,reviewer,trace,deadline) => result,
     };
-    trace.record(Event::End {
-        outcome: result.as_ref().copied().unwrap_or(Outcome::Error),
-    })?;
-    result
+    trace.finish(result)
 }
 
 async fn drive(
@@ -98,6 +92,7 @@ async fn drive(
     agent: &mut impl Agent,
     reviewer: &mut impl Reviewer,
     trace: &mut Trace,
+    deadline: std::time::Instant,
 ) -> Result<Outcome> {
     let mut history = vec![];
     for step in 1..=spec.steps {
@@ -130,7 +125,7 @@ async fn drive(
             if !permitted {
                 return Ok(Outcome::Denied);
             }
-            desktop.execute(step, &view, &call).await?;
+            desktop.execute(step, &view, &call, deadline).await?;
         } else if matches!(call, Call::Wait {}) {
             tokio::time::sleep(Duration::from_millis(250)).await;
         } else {
