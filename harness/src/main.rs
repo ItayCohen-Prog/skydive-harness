@@ -150,9 +150,15 @@ impl Reviewer for Terminal {
             eprintln!("Review required. No --interactive terminal enabled.");
             return false;
         }
+        // Bind the response to this snapshot and this request. Queued input or
+        // a previous answer must not authorize a different operation.
+        let Ok(random) = getrandom::u32() else {
+            return false;
+        };
+        let response = format!("approve {}-{:06x}", target.id, random & 0xff_ffff);
         // Debug formatting quotes untrusted labels, including terminal controls.
         let question = format!(
-            "\nApp {:?} · {:?} {:?} · node {}\n{call:?}\nType approve to allow this one action > ",
+            "\nApp {:?} · {:?} {:?} · node {}\n{call:?}\nType {response} to allow this one action > ",
             view.app, target.role, target.name, target.id
         );
         model::blocking(move || -> std::io::Result<bool> {
@@ -160,7 +166,7 @@ impl Reviewer for Terminal {
             tty.write_all(question.as_bytes())?;
             let mut answer = String::new();
             BufReader::new(tty).take(64).read_line(&mut answer)?;
-            Ok(answer == "approve\n")
+            Ok(answer.strip_suffix('\n') == Some(response.as_str()))
         })
         .await
         .is_ok_and(|r| matches!(r, Ok(true)))

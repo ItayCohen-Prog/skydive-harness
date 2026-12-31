@@ -64,7 +64,8 @@ skydive-harness run --app :1.42 --interactive \
 ```
 
 Each live change requires approval by default. Read the exact preview on your
-terminal and type `approve` for that action only. Any other answer denies it.
+terminal and type the displayed phrase, such as `approve 1003-b4e6a1`.
+Each prompt has a fresh code. Any other answer denies the action.
 Without `--interactive`, review requests are denied. Press Ctrl-C to stop.
 Check the app after an interruption. An action already sent may have taken effect.
 

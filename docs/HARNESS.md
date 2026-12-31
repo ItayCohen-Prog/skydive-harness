@@ -50,6 +50,9 @@ order. Match the exact case-sensitive `app`, `role`, `name` and `tool` from
 inspection. For `invoke` include the exact `action`. An allow rule still needs
 review when labels with the same role repeat or the tree is partial. Missing
 review or a refused action ends the run. No permission is remembered.
+With `--interactive`, the controlling terminal shows the target, proposal
+and a fresh approval phrase. Type that full phrase once. Repeating the
+previous phrase or pressing Enter denies the next action.
 
 For example, in a controlled test app this policy permits a title replacement
 and prompts before saving. Every other widget operation is denied.

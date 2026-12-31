@@ -56,6 +56,16 @@ for Chat Completions implementations including [local servers](https://docs.olla
 Compatibility varies. Models requiring other formats can use the same loop over
 stdio. A model's completion message is a claim, never an evaluation score.
 
+## Bind each terminal approval to one request
+
+A fixed confirmation word can remain queued after a doubled paste. The next
+proposal could consume it before the operator sees the new target. Follow
+[OWASP's per-operation authorization guidance](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+Display a phrase containing the snapshot-specific ID and a fresh random
+suffix on the controlling terminal. Accept it once for that exact proposal.
+This costs a few extra keystrokes and keeps the challenge out of the model
+protocol and trace. It assumes a trusted terminal.
+
 ## Replay the recorded run, never its authority
 
 [OpenAI's safety guidance](https://developers.openai.com/api/docs/guides/tools-computer-use-integration)

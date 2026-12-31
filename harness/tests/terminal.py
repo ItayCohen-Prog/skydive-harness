@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import subprocess
@@ -29,6 +30,9 @@ def test(binary, work):
             assert select.select([master], [], [], max(0, deadline - time.monotonic()))[0], data
             data += os.read(master, 8192)
         assert expected in data and b"\x1b" not in data, data
+        match = re.search(rb"Type (approve [0-9]+-[0-9a-f]{6}) to allow this one action > $", data)
+        assert match, data
+        return match[1] + b"\n"
 
     args = [binary, "eval", "--case", "save", "--stdio", "--interactive",
             "--out", "traces", "--policy", "ask.json", "--seconds", "10"]
@@ -39,19 +43,20 @@ def test(binary, work):
             title = turn["observation"]["nodes"][0]["id"]
             print(json.dumps(dict(tool="set_text", id=title, text="hello\x1b[2J")),
                   file=proc.stdin, flush=True)
-            prompt(b"Title")
-            os.write(master, b"approve\n")
+            approval = prompt(b"Title")
+            # A doubled paste must not grant the subsequent Save.
+            os.write(master, approval + approval)
             turn = json.loads(proc.stdout.readline())
             save = turn["observation"]["nodes"][1]["id"]
             print(json.dumps(dict(tool="invoke", id=save, action="click")),
                   file=proc.stdin, flush=True)
-            prompt(b"Save")
-            os.write(master, b"no\n")
+            assert prompt(b"Save") != approval
             assert json.loads(proc.stdout.readline())["result"]["outcome"] == "denied"
             assert proc.wait(timeout=3) != 0
         events = [json.loads(row)["event"] for row in Path("traces/save.jsonl").read_text().splitlines()]
         assert [e["permitted"] for e in events if e["type"] == "gate"] == [True, False]
         assert sum(e["type"] == "applied" for e in events) == 1
+        assert approval.strip() not in Path("traces/save.jsonl").read_bytes()
     finally:
         os.close(master)
         os.close(slave)

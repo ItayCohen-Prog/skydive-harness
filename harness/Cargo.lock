@@ -981,6 +981,7 @@ dependencies = [
  "anyhow",
  "clap",
  "futures-util",
+ "getrandom 0.4.4",
  "reqwest",
  "serde",
  "serde_json",
