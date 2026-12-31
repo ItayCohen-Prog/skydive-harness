@@ -103,6 +103,9 @@ denial, cancellation, exhausted limits and failed grades all return nonzero.
 The default budget is 16 calls and 120 seconds per task, including review.
 Limits are 100 calls and 3,600 seconds. A timeout or cancellation stops the
 suite. Timeouts cannot undo an already issued action.
+If the reader stops draining stdout, a cancelled or timed-out turn can
+leave a partial line. The CLI then omits the report, returns nonzero and
+leaves the outcome in the trace. Report delivery has a separate 500 ms limit.
 
 For HTTP, give the full Chat Completions URL and model ID. Each stateless
 request carries function schemas, the current turn, required tool choice

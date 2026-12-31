@@ -15,6 +15,32 @@ import termios
 import time
 
 
+def stalled_output(binary, cancel):
+    out = "cancelled" if cancel else "timed_out"
+    with subprocess.Popen([binary, "eval", "--case", "draft", "--stdio", "--out", out,
+                           "--seconds", "10" if cancel else "1"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        try:
+            capacity = fcntl.fcntl(proc.stdout, fcntl.F_SETPIPE_SZ, 4096)
+            # Make the next turn's history exceed one pipe page, including
+            # on 64 KiB page systems. JSON escapes each control as six bytes.
+            for _ in range((capacity - 1) // (4096 * 6) + 1):
+                turn = json.loads(proc.stdout.readline())
+                target = turn["observation"]["nodes"][0]["id"]
+                edit = dict(tool="set_text", id=target, text="\x01" * 4096)
+                proc.stdin.write(json.dumps(edit).encode() + b"\n")
+                proc.stdin.flush()
+            assert select.select([proc.stdout], [], [], 2)[0]
+            if cancel:
+                proc.send_signal(signal.SIGINT)
+            assert proc.wait(timeout=3) != 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    last = Path(out, "draft.jsonl").read_text().splitlines()[-1]
+    assert json.loads(last)["event"] == {"type": "end", "outcome": out}
+
+
 def test(binary, work):
     Path("ask.json").write_text('{"default":"ask"}')
     master, slave = pty.openpty()
@@ -68,6 +94,9 @@ def test(binary, work):
         assert json.loads(proc.stdout.readline())["result"]["outcome"] == "cancelled"
         assert proc.wait(timeout=3) != 0
     assert len(list((work / "interrupted").glob("*.jsonl"))) == 1
+    stalled_output(binary, cancel=False)
+    stalled_output(binary, cancel=True)
+    print("PASS  deadline and Ctrl-C exit with a full model output pipe")
     print("PASS  separate terminal, escaped preview, one approval, one denial and Ctrl-C")
 
 

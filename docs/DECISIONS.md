@@ -66,6 +66,15 @@ suffix on the controlling terminal. Accept it once for that exact proposal.
 This costs a few extra keystrokes and keeps the challenge out of the model
 protocol and trace. It assumes a trusted terminal.
 
+## Bound a stalled model pipe
+
+[Rust stdout](https://doc.rust-lang.org/std/io/fn.stdout.html) shares a
+global lock. Even a timeout can hang if a blocked writer owns that lock
+and the main thread tries to print a result. [Tokio's stdin documentation](https://docs.rs/tokio/latest/tokio/io/fn.stdin.html)
+describes a related shutdown hazard for blocking reads. Use detached workers,
+an unbuffered duplicate of stdout and serial writes. Prefer an intact trace
+over sending a second JSON object into an interrupted line.
+
 ## Replay the recorded run, never its authority
 
 [OpenAI's safety guidance](https://developers.openai.com/api/docs/guides/tools-computer-use-integration)

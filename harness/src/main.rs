@@ -106,7 +106,7 @@ impl Options {
             (Some(url), Some(name)) => {
                 Ok(Model::Chat(Chat::new(url, name, self.key_env.as_deref())?))
             }
-            _ if self.stdio => Ok(Model::Stdio),
+            _ if self.stdio => Ok(Model::Stdio { writing: false }),
             _ if offline => Ok(Model::Reference),
             _ => bail!("Select --stdio or --endpoint URL --model NAME"),
         }
@@ -271,7 +271,9 @@ async fn execute(command: Command) -> Result<bool> {
                     summary = Some(s.clone());
                 }
             })?;
-            println!("{}", json!({"result":report,"summary":summary}));
+            agent
+                .report(json!({"result":report,"summary":summary}))
+                .await?;
             return Ok(status? == Outcome::Finished);
         }
         Command::Eval { case, out, options } => {
@@ -305,7 +307,7 @@ async fn execute(command: Command) -> Result<bool> {
                     "Replay disagrees with live grading"
                 );
                 passed += usize::from(success);
-                println!("{}", json!({"case":task,"result":report}));
+                model.report(json!({"case":task,"result":report})).await?;
                 if let Err(error) = outcome {
                     eprintln!("Model or driver error: {:?}", format!("{error:#}"));
                 }
@@ -315,7 +317,9 @@ async fn execute(command: Command) -> Result<bool> {
                     break;
                 }
             }
-            println!("{}", json!({"passed":passed,"total":specs.len()}));
+            model
+                .report(json!({"passed":passed,"total":specs.len()}))
+                .await?;
             return Ok(passed == specs.len());
         }
     }

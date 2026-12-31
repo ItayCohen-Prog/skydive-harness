@@ -8,7 +8,9 @@ use skydive_harness::{
     protocol::{Agent, Call, Turn},
 };
 use std::{
+    fs::File,
     io::{self, BufRead, Read, Write},
+    os::fd::AsFd,
     time::Duration,
 };
 
@@ -16,7 +18,7 @@ const LIMIT: usize = 64 * 1024;
 
 pub enum Model {
     Reference,
-    Stdio,
+    Stdio { writing: bool },
     Chat(Chat),
 }
 
@@ -154,18 +156,42 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
     Ok(rx.await?)
 }
 
+// Don't hold Rust's global stdout lock across a potentially blocked write.
+// The process must be able to terminate even if the reader has stalled.
+async fn send_line(mut bytes: Vec<u8>) -> Result<()> {
+    bytes.push(b'\n');
+    let mut out = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    blocking(move || out.write_all(&bytes)).await??;
+    Ok(())
+}
+
+impl Model {
+    pub async fn report(&self, value: Value) -> Result<()> {
+        // A cancelled writer might have emitted a partial line. Never append
+        // a report in the middle of it. The last trace event has the outcome.
+        ensure!(
+            !matches!(self, Self::Stdio { writing: true }),
+            "Model output interrupted. Read the private trace for the outcome"
+        );
+        tokio::time::timeout(
+            Duration::from_millis(500),
+            send_line(serde_json::to_vec(&value)?),
+        )
+        .await
+        .context("Report output stalled")?
+    }
+}
+
 impl Agent for Model {
     async fn next(&mut self, turn: Turn<'_>) -> Result<Call> {
         match self {
             Self::Reference => Reference.next(turn).await,
             Self::Chat(chat) => chat.next(turn).await,
-            Self::Stdio => {
-                let line = serde_json::to_string(&turn)?;
+            Self::Stdio { writing } => {
+                *writing = true;
+                send_line(serde_json::to_vec(&turn)?).await?;
+                *writing = false;
                 blocking(move || {
-                    let mut out = io::stdout().lock();
-                    writeln!(out, "{line}")?;
-                    out.flush()?;
-                    drop(out);
                     let mut bytes = vec![];
                     io::stdin()
                         .lock()
