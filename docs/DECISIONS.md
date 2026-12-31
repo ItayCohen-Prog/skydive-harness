@@ -66,6 +66,12 @@ suffix on the controlling terminal. Accept it once for that exact proposal.
 This costs a few extra keystrokes and keeps the challenge out of the model
 protocol and trace. It assumes a trusted terminal.
 
+Two Save buttons in different documents can have the same role, name and
+action. The reviewer needs the window and parent names to tell them apart.
+Show that context, flag partial trees, and refuse even manual approval if the
+target lacks a name or the displayed ancestry cannot distinguish duplicates.
+This deliberately excludes some legitimate but poorly labelled applications.
+
 ## Bound a stalled model pipe
 
 [Rust stdout](https://doc.rust-lang.org/std/io/fn.stdout.html) shares a

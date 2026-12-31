@@ -157,10 +157,23 @@ impl Reviewer for Terminal {
         };
         let response = format!("approve {}-{:06x}", target.id, random & 0xff_ffff);
         // Debug formatting quotes untrusted labels, including terminal controls.
-        let question = format!(
-            "\nApp {:?} · {:?} {:?} · node {}\n{call:?}\nType {response} to allow this one action > ",
-            view.app, target.role, target.name, target.id
-        );
+        let Some(context) = view.context(target) else {
+            return false;
+        };
+        let mut question = format!("\nApp {:?}\n", view.app);
+        if view.truncated {
+            question.push_str("Warning: partial tree. Some controls were omitted.\n");
+        }
+        if view.same_label(target).next().is_some() {
+            question.push_str("Warning: duplicate label. Check the window and parents below.\n");
+        }
+        for (role, name) in context {
+            question.push_str(&format!("  In {role:?} {name:?}\n"));
+        }
+        question.push_str(&format!(
+            "Target {:?} {:?} · node {}\n{call:?}\nType {response} to allow this one action > ",
+            target.role, target.name, target.id
+        ));
         model::blocking(move || -> std::io::Result<bool> {
             let mut tty = OpenOptions::new().read(true).write(true).open("/dev/tty")?;
             tty.write_all(question.as_bytes())?;

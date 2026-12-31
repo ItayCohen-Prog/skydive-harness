@@ -14,6 +14,35 @@ pub struct Observation {
     pub truncated: bool,
 }
 
+impl Observation {
+    pub fn same_label(&self, target: &Node) -> impl Iterator<Item = &Node> {
+        self.nodes.iter().filter(move |node| {
+            node.id != target.id && node.name == target.name && node.role == target.role
+        })
+    }
+
+    /// Named containers, including the window, in display order. Only
+    /// visible descriptions can disambiguate controls for an operator.
+    pub fn context(&self, target: &Node) -> Option<Vec<(&str, &str)>> {
+        let mut ancestors = Vec::new();
+        let mut id = target.id;
+        let mut next = target.parent;
+        while let Some(parent) = next {
+            if parent >= id {
+                return None;
+            }
+            let current = self.nodes.iter().find(|node| node.id == parent)?;
+            id = parent;
+            next = current.parent;
+            if !current.name.trim().is_empty() {
+                ancestors.push((current.role.as_str(), current.name.as_str()));
+            }
+        }
+        ancestors.reverse();
+        Some(ancestors)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Node {

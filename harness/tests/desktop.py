@@ -1,12 +1,16 @@
 """End-to-end acceptance on an isolated accessibility bus. Run via desktop.sh."""
 import argparse
 from contextlib import chdir
+import fcntl
 import json
 import os
 import statistics
 from pathlib import Path
+import pty
+import select
 import subprocess
 import sys
+import termios
 import time
 
 
@@ -49,11 +53,19 @@ def notebook():
             print(json.dumps([title.get_text(), compact.get_active()]), file=out)
         status.set_text("Saved")
 
+    duplicate = Gtk.Window(title="Final")
+    other_save = Gtk.Button(label="Save")
+    duplicate.add(other_save)
+    other_save.connect("clicked", lambda _: Path("wrong-save").touch())
+
     def change_label():
-        if Path("change").exists():
+        if Path("duplicate").exists() and not duplicate.get_visible():
+            window.set_title("Draft")
+            save.set_label("Save")
+            duplicate.show_all()
+        elif Path("change").exists() and not Path("changed").exists():
             save.set_label("Delete")
             Path("changed").touch()
-            return False
         return True
 
     GLib.timeout_add(25, change_label)
@@ -176,7 +188,44 @@ def test(binary, case=None, options=None):
     assert events[-2] == {"type": "gate", "verdict": "allow", "permitted": True}
     assert events[-1] == {"type": "end", "outcome": "error"}
     assert len(Path("saved").read_text().splitlines()) == 1
+    Path("duplicate").touch()
+    until(lambda: sum(n["name"] == "Save" for n in cli("inspect", "--app", owner)["nodes"]) == 2)
+    review_duplicate(binary, owner)
+    assert not Path("wrong-save").exists()
+    assert len(Path("saved").read_text().splitlines()) == 1
     print("PASS  GTK discovery, password omission, denial, Unicode edit, toggle, save, replay and stale target")
+
+
+def review_duplicate(binary, owner):
+    master, slave = pty.openpty()
+
+    def attach():
+        os.setsid()
+        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+    try:
+        with subprocess.Popen([binary, "run", "--app", owner, "--task", "Save Draft only",
+                               "--stdio", "--interactive", "--policy", "policy.json",
+                               "--trace", "two-windows.jsonl", "--seconds", "8"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                              preexec_fn=attach, pass_fds=(slave,)) as proc:
+            nodes = json.loads(proc.stdout.readline())["observation"]["nodes"]
+            final = next(n for n in nodes if n["name"] == "Final")
+            target = next(n for n in nodes if n.get("parent") == final["id"] and n["name"] == "Save")
+            print(json.dumps(dict(tool="invoke", id=target["id"], action=target["actions"][0])),
+                  file=proc.stdin, flush=True)
+            prompt = b""
+            while not prompt.endswith(b" > "):
+                assert select.select([master], [], [], 4)[0], prompt
+                prompt += os.read(master, 8192)
+            assert b"duplicate label" in prompt and b'"Final"' in prompt and b'"Save"' in prompt
+            os.write(master, b"no\n")
+            assert json.loads(proc.stdout.readline())["result"]["outcome"] == "denied"
+            assert proc.wait(timeout=4) != 0
+    finally:
+        os.close(master)
+        os.close(slave)
+    print("PASS  two-window Save approval identifies the actual window")
 
 
 CASES = {

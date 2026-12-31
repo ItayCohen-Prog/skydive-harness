@@ -70,17 +70,21 @@ impl Policy {
 
     pub fn decide(&self, view: &Observation, target: &Node, call: &Call) -> Verdict {
         let verdict = self.match_rule(&view.app, target, call);
-        // A rule such as "Save" can't distinguish two windows. Never
-        // automatically authorize an ambiguous or partially observed target.
-        if verdict == Verdict::Allow
-            && (view.truncated
-                || view.nodes.iter().any(|other| {
-                    other.id != target.id && other.name == target.name && other.role == target.role
-                }))
-        {
-            return Verdict::Ask;
+        if verdict == Verdict::Deny || target.name.trim().is_empty() {
+            return Verdict::Deny;
         }
-        verdict
+        let Some(context) = view.context(target) else {
+            return Verdict::Deny;
+        };
+        let mut review = view.truncated;
+        for other in view.same_label(target) {
+            // An ephemeral ID cannot tell a reviewer which Save is which.
+            if view.context(other).is_none_or(|path| path == context) {
+                return Verdict::Deny;
+            }
+            review = true;
+        }
+        if review { Verdict::Ask } else { verdict }
     }
 
     fn match_rule(&self, app: &str, target: &Node, call: &Call) -> Verdict {
@@ -135,7 +139,23 @@ mod tests {
         assert_eq!(policy.decide(&view, &target, &call), Verdict::Ask);
         view.truncated = false;
         view.nodes.push(Node::new(1, 1, "button", "Save"));
+        assert_eq!(policy.decide(&view, &target, &call), Verdict::Deny);
+        view.nodes = vec![
+            Node::new(1, 0, "frame", "Draft"),
+            Node::new(1, 1, "frame", "Final"),
+            Node::new(1, 2, "button", "Save"),
+            Node::new(1, 3, "button", "Save"),
+        ];
+        view.nodes[2].parent = Some(1000);
+        view.nodes[3].parent = Some(1001);
+        let target = view.nodes[2].clone();
+        let call = Call::Invoke {
+            id: target.id,
+            action: "click".into(),
+        };
         assert_eq!(policy.decide(&view, &target, &call), Verdict::Ask);
+        view.nodes[1].name = "Draft".into();
+        assert_eq!(policy.decide(&view, &target, &call), Verdict::Deny);
     }
 
     #[test]

@@ -48,8 +48,11 @@ The default is `ask`. A file can choose `ask` or `deny` as its fallback.
 Effects are `deny`, `ask` or `allow`, in descending priority regardless of
 order. Match the exact case-sensitive `app`, `role`, `name` and `tool` from
 inspection. For `invoke` include the exact `action`. An allow rule still needs
-review when labels with the same role repeat or the tree is partial. Missing
-review or a refused action ends the run. No permission is remembered.
+review when labels with the same role repeat or the tree is partial. The
+prompt flags those cases and lists named ancestors, including the window.
+Unnamed targets and duplicates with indistinguishable named ancestors are
+denied outright. Missing review or a refused action ends the run. No
+permission is remembered.
 With `--interactive`, the controlling terminal shows the target, proposal
 and a fresh approval phrase. Type that full phrase once. Repeating the
 previous phrase or pressing Enter denies the next action.
