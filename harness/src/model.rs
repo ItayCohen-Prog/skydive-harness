@@ -19,7 +19,7 @@ const LIMIT: usize = 64 * 1024;
 
 pub enum Model {
     Reference,
-    Stdio { writing: bool },
+    Stdio { pending: Option<WriteReceipt> },
     Chat(Chat),
 }
 
@@ -197,36 +197,45 @@ fn tools() -> Vec<Value> {
 // Detached blocking I/O lets cancellation or deadlines end the process even
 // when a pipe's other end never answers. Only one turn is pending at a time.
 pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    Ok(start_io(f)?.await?)
+}
+
+fn start_io<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<tokio::sync::oneshot::Receiver<T>> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::Builder::new().spawn(move || {
         let _ = tx.send(f());
     })?;
-    Ok(rx.await?)
+    Ok(rx)
 }
+
+type WriteReceipt = tokio::sync::oneshot::Receiver<io::Result<()>>;
 
 // Don't hold Rust's global stdout lock across a potentially blocked write.
 // The process must be able to terminate even if the reader has stalled.
-async fn send_line(mut bytes: Vec<u8>) -> Result<()> {
+fn send_line(mut bytes: Vec<u8>) -> Result<WriteReceipt> {
     bytes.push(b'\n');
     let mut out = File::from(io::stdout().as_fd().try_clone_to_owned()?);
-    blocking(move || out.write_all(&bytes)).await??;
-    Ok(())
+    start_io(move || out.write_all(&bytes))
 }
 
 impl Model {
-    pub async fn report(&self, value: Value) -> Result<()> {
-        // A cancelled writer might have emitted a partial line. Never append
-        // a report in the middle of it. The last trace event has the outcome.
-        ensure!(
-            !matches!(self, Self::Stdio { writing: true }),
-            "Model output interrupted. Read the private trace for the outcome"
-        );
-        tokio::time::timeout(
-            Duration::from_millis(500),
-            send_line(serde_json::to_vec(&value)?),
-        )
+    pub async fn report(&mut self, value: Value) -> Result<()> {
+        // Cancellation can race a completed write whose receipt has not
+        // been polled. Wait within the report budget, never append a report
+        // in the middle of an interrupted JSON line.
+        tokio::time::timeout(Duration::from_millis(500), async {
+            if let Self::Stdio { pending } = self
+                && let Some(receipt) = pending.take()
+            {
+                receipt.await??;
+            }
+            send_line(serde_json::to_vec(&value)?)?.await??;
+            Ok(())
+        })
         .await
-        .context("Report output stalled")?
+        .context("Report output stalled. Read the private trace for the outcome")?
     }
 }
 
@@ -235,10 +244,11 @@ impl Agent for Model {
         match self {
             Self::Reference => Reference.next(turn).await,
             Self::Chat(chat) => chat.next(turn).await,
-            Self::Stdio { writing } => {
-                *writing = true;
-                send_line(serde_json::to_vec(&turn)?).await?;
-                *writing = false;
+            Self::Stdio { pending } => {
+                let receipt = pending.insert(send_line(serde_json::to_vec(&turn)?)?);
+                let result = receipt.await;
+                *pending = None;
+                result??;
                 blocking(move || {
                     let mut bytes = vec![];
                     io::stdin()

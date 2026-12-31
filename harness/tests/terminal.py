@@ -117,13 +117,18 @@ def test(binary, work):
         os.close(master)
         os.close(slave)
 
-    with subprocess.Popen([binary, "eval", "--stdio", "--out", "interrupted", "--seconds", "5"],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
-        assert json.loads(proc.stdout.readline())["step"] == 1
-        proc.send_signal(signal.SIGINT)
-        assert json.loads(proc.stdout.readline())["result"]["outcome"] == "cancelled"
-        assert proc.wait(timeout=3) != 0
-    assert len(list((work / "interrupted").glob("*.jsonl"))) == 1
+    # Signal as soon as a complete line arrives. Its writer may have
+    # finished before the executor has seen the completion notification.
+    for i in range(16):
+        interrupted = work / f"interrupted-{i}"
+        with subprocess.Popen([binary, "eval", "--stdio", "--out", interrupted, "--seconds", "5"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              text=True) as proc:
+            assert json.loads(proc.stdout.readline())["step"] == 1
+            proc.send_signal(signal.SIGINT)
+            assert json.loads(proc.stdout.readline())["result"]["outcome"] == "cancelled"
+            assert proc.wait(timeout=3) != 0
+        assert len(list(interrupted.glob("*.jsonl"))) == 1
     stalled_output(binary, cancel=False)
     stalled_output(binary, cancel=True)
     print("PASS  deadline and Ctrl-C exit with a full model output pipe")

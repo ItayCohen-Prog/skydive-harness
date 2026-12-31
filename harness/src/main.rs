@@ -106,7 +106,7 @@ impl Options {
             (Some(url), Some(name)) => {
                 Ok(Model::Chat(Chat::new(url, name, self.key_env.as_deref())?))
             }
-            _ if self.stdio => Ok(Model::Stdio { writing: false }),
+            _ if self.stdio => Ok(Model::Stdio { pending: None }),
             _ if offline => Ok(Model::Reference),
             _ => bail!("Select --stdio or --endpoint URL --model NAME"),
         }
