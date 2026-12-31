@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    name: Rust tests, replay and GTK evals
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/harness/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare stable Rust and the headless desktop
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            sway dbus-daemon at-spi2-core python3-gi gir1.2-gtk-3.0
+      - name: Check, test and build
+        working-directory: harness
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --offline --locked
+          cargo build --release --offline --locked
+      - name: Run fixture tasks, replay and terminal checks
+        run: |
+          bin="$CARGO_TARGET_DIR/release/skydive-harness"
+          "$bin" eval --out "$RUNNER_TEMP/fixtures"
+          "$bin" replay "$RUNNER_TEMP/fixtures/save.jsonl"
+          python3 -I harness/tests/terminal.py "$bin"
+      - name: Verify GTK interactions and grade application state
+        run: |
+          bin="$CARGO_TARGET_DIR/release/skydive-harness"
+          harness/tests/desktop.sh "$bin"
+          python3 -I harness/tests/provider.py "$bin"
+          harness/tests/desktop.sh "$bin" --eval "$RUNNER_TEMP/gtk"
+      - name: Test the documented installation and Python adapter
+        run: |
+          cargo install --offline --locked --path harness --root "$RUNNER_TEMP/install"
+          PATH="$RUNNER_TEMP/install/bin:$PATH" python3 harness/examples/agent.py

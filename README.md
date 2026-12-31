@@ -1,15 +1,20 @@
 # Skydive Harness
 
+[![CI](https://github.com/ItayCohen-Prog/skydive-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/ItayCohen-Prog/skydive-harness/actions/workflows/ci.yml)
+
 Give a model one Linux application, a task, and a limited set of actions. Skydive
 Harness reads the application's accessibility tree, checks each proposed edit
 or activation against local policy, and records what happened. The same Rust
 loop runs a model against a real desktop or a set of resettable tasks.
 
-**Try it without a model, display or API key.** From the source root on Linux,
-use stable Rust and a C build toolchain. The first build downloads public
-crates. The harness has its own lockfile.
+## Try it without a model, display or API key
+
+On Linux, install stable Rust and a C build toolchain. The first build
+downloads public crates. Make sure `~/.cargo/bin` is on your PATH.
 
 ```sh
+git clone https://github.com/ItayCohen-Prog/skydive-harness.git
+cd skydive-harness
 cargo install --locked --path harness
 skydive-harness eval --out first-run
 skydive-harness replay first-run/save.jsonl
