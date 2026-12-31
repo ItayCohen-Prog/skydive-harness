@@ -158,7 +158,7 @@ the actual app before considering a retry. A crash can leave a partial file.
 `replay` checks ordering, decisions, budgets, terminal state and fixture
 transitions. `--json` streams the events followed by a replay report. Consume
 the final report only after successful exit. Missing or malformed records
-fail validation. This detects inconsistencies, not deliberate rewriting.
+fail validation. This detects inconsistencies. It cannot detect every deliberate rewrite.
 Replay never contacts a model or desktop.
 
 ## Troubleshooting
