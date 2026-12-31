@@ -307,8 +307,9 @@ def evaluate(binary, owner, case, options, node, click):
     writes = [json.loads(row) for row in Path("saved").read_text().splitlines()] if Path("saved").exists() else []
     passed = code == 0 and actual == [title, compact] and writes == ([[title, compact]] if save else [])
     report = subprocess.check_output([binary, "replay", trace, "--json"], env={})
-    print(json.dumps(dict(case=case, passed=passed, run=json.loads(report.splitlines()[-1])["replay"])))
-    return passed
+    run = json.loads(report.splitlines()[-1])["replay"]
+    print(json.dumps(dict(case=case, passed=passed, run=run)), flush=True)
+    return passed, run["outcome"]
 
 
 def session(binary, options):
@@ -321,16 +322,20 @@ def session(binary, options):
         with chdir(work):
             fixture = subprocess.Popen([sys.executable, "-I", __file__, "--fixture"])
             try:
-                scores.append(test(binary, case, options))
+                result = test(binary, case, options)
             finally:
                 fixture.terminate()
                 fixture.wait(timeout=5)
-        # Wait for deregistration before launching the next isolated app.
         if options.eval:
+            passed, outcome = result
+            scores.append(passed)
+            if outcome in ("error", "timed_out", "cancelled"):
+                break
+            # Wait for deregistration before launching the next isolated app.
             until(lambda: json.loads(subprocess.check_output([binary, "apps"])) == [])
     if options.eval:
-        print(json.dumps(dict(passed=sum(scores), total=len(scores))))
-        if not all(scores):
+        print(json.dumps(dict(passed=sum(scores), total=len(CASES))))
+        if sum(scores) != len(CASES):
             raise SystemExit(1)
 
 
@@ -351,7 +356,7 @@ if __name__ == "__main__":
         registry = next(Path(d) / "at-spi2-registryd" for d in
                         ["/usr/lib", "/usr/libexec", "/usr/lib/at-spi2-core"]
                         if (Path(d) / "at-spi2-registryd").exists())
-        service = subprocess.Popen([registry])
+        service = subprocess.Popen([registry], stdout=sys.stderr)
         try:
             session(options.binary, options)
         finally:

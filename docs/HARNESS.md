@@ -147,7 +147,10 @@ keep the tool budget, application build, task set and policy fixed. Report
 model ID, number of attempts, pass count, steps and elapsed times, including
 failures. A passing `save` case requires exactly one persisted record with
 the right title and compact setting. A passing `draft` requires no save.
-The outer GTK grader supplies the score. Its live trace alone cannot reconstruct
+The GTK runner prints one JSON line per attempted case and a final score
+on stdout. Diagnostics go to stderr. Errors, cancellation and timeouts stop
+further cases. The total still counts all three tasks. The outer GTK grader
+supplies the score. Its live trace alone cannot reconstruct
 an external file write.
 
 ## Trace handling

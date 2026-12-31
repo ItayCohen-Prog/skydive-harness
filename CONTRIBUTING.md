@@ -19,5 +19,6 @@ cargo build --release --locked
 bin="${CARGO_TARGET_DIR:-target}/release/skydive-harness"
 python3 -I tests/terminal.py "$bin"
 tests/desktop.sh "$bin"
+python3 -I tests/provider.py "$bin"
 tests/desktop.sh "$bin" --eval gtk-run
 ```
