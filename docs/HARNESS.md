@@ -114,7 +114,8 @@ leaves the outcome in the trace. Report delivery has a separate 500 ms limit.
 For HTTP, give the full Chat Completions URL and model ID. Each stateless
 request carries function schemas, the current turn, required tool choice
 and disabled parallel calls. The adapter expects exactly one choice and one
-function with JSON-encoded arguments. Text replies and batches fail closed.
+function with JSON-encoded arguments and `finish_reason: "tool_calls"`. It
+rejects refusals, truncated replies, duplicate argument keys and batches.
 Only HTTPS or HTTP on literal loopback IPs is accepted. Redirects and
 environment proxies are disabled. The timeout is 60 seconds per request,
 subject to the run budget. No other provider dialect is assumed. Use stdio

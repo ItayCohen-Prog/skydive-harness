@@ -53,7 +53,10 @@ trips, but the first can replace the UI. Reject batches before any side effect.
 A JSON-lines protocol leaves inference outside the process. An optional HTTP
 adapter uses [function calling](https://developers.openai.com/api/docs/guides/function-calling)
 for Chat Completions implementations including [local servers](https://docs.ollama.com/api/openai-compatibility).
-Compatibility varies. Models requiring other formats can use the same loop over
+Require an explicit [tool call completion](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/retrieve)
+and no refusal. A syntactically complete call can still appear inside a
+filtered or truncated response. Reject repeated argument keys before JSON
+map conversion can select a different target. Adapters with other formats use
 stdio. A model's completion message is a claim, never an evaluation score.
 
 ## Bind each terminal approval to one request

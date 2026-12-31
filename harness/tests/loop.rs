@@ -305,7 +305,7 @@ fn compatible_http_model_receives_observations_and_history_but_no_policy() {
             } else {
                 ("finish", json!({"summary":"Drafted"}))
             };
-            let reply = json!({"choices":[{"message":{"tool_calls":[{"type":"function","function":{"name":name,"arguments":arguments.to_string()}}]}}]}).to_string();
+            let reply = json!({"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[{"type":"function","function":{"name":name,"arguments":arguments.to_string()}}]}}]}).to_string();
             write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",

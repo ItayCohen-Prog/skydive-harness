@@ -2,6 +2,7 @@
 //! Inference never receives a policy, D-Bus address or approval channel.
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Client, Url, redirect};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use skydive_harness::{
     eval::Reference,
@@ -94,30 +95,77 @@ impl Chat {
             );
             bytes.extend_from_slice(&chunk);
         }
-        parse_response(serde_json::from_slice(&bytes).context("Expected a JSON model response")?)
+        parse_response(&bytes)
     }
 }
 
-fn parse_response(reply: Value) -> Result<Call> {
-    let choices = reply["choices"].as_array().context("Missing choices")?;
-    ensure!(choices.len() == 1, "Expected one choice");
-    let calls = choices[0]["message"]["tool_calls"]
-        .as_array()
-        .context("Expected a tool call")?;
+// Fixed-size arrays reject both empty replies and batches. Deserialize
+// directly so duplicate fields are errors, before conversion to a JSON map
+// could silently select the last value.
+#[derive(Deserialize)]
+struct Reply {
+    choices: [Choice; 1],
+    error: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    finish_reason: String,
+    message: Message,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    refusal: Option<Value>,
+    tool_calls: [ToolCall; 1],
+}
+
+#[derive(Deserialize)]
+struct ToolCall {
+    r#type: String,
+    function: Function,
+}
+
+#[derive(Deserialize)]
+struct Function {
+    name: String,
+    arguments: String,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Arguments {
+    Invoke { id: u32, action: String },
+    SetText { id: u32, text: String },
+    Finish { summary: String },
+    Wait {},
+}
+
+fn parse_response(bytes: &[u8]) -> Result<Call> {
+    let reply: Reply = serde_json::from_slice(bytes)
+        .map_err(|_| anyhow::anyhow!("Expected one Chat Completions tool call"))?;
+    let [choice] = reply.choices;
     ensure!(
-        calls.len() == 1 && calls[0]["type"] == "function",
-        "Expected exactly one function call"
+        reply.error.is_none()
+            && choice.finish_reason == "tool_calls"
+            && choice.message.refusal.is_none(),
+        "Model did not complete a tool call"
     );
-    let function = &calls[0]["function"];
-    let mut args: Value = serde_json::from_str(
-        function["arguments"]
-            .as_str()
-            .context("Missing arguments")?,
-    )?;
-    let object = args.as_object_mut().context("Expected named arguments")?;
-    ensure!(!object.contains_key("tool"), "Unexpected tool override");
-    object.insert("tool".into(), function["name"].clone());
-    serde_json::from_value(args).context("Invalid function call")
+    let [call] = choice.message.tool_calls;
+    ensure!(call.r#type == "function", "Expected a function call");
+    ensure!(
+        call.function.arguments.trim_start().starts_with('{'),
+        "Expected named arguments"
+    );
+    let args: Arguments = serde_json::from_str(&call.function.arguments)
+        .map_err(|_| anyhow::anyhow!("Invalid tool arguments"))?;
+    match (call.function.name.as_str(), args) {
+        ("invoke", Arguments::Invoke { id, action }) => Ok(Call::Invoke { id, action }),
+        ("set_text", Arguments::SetText { id, text }) => Ok(Call::SetText { id, text }),
+        ("wait", Arguments::Wait {}) => Ok(Call::Wait {}),
+        ("finish", Arguments::Finish { summary }) => Ok(Call::Finish { summary }),
+        _ => bail!("Unknown function or mismatched arguments"),
+    }
 }
 
 fn tools() -> Vec<Value> {
@@ -212,16 +260,30 @@ impl Agent for Model {
 mod tests {
     use super::*;
     #[test]
-    fn rejects_batches_and_overrides() {
-        let mut call = json!({"type":"function","function":{"name":"wait","arguments":"{}"}});
-        let response = |calls: Value| json!({"choices":[{"message":{"tool_calls":calls}}]});
-        assert_eq!(
-            parse_response(response(json!([call]))).unwrap(),
-            Call::Wait {}
-        );
-        assert!(parse_response(response(json!([call, call]))).is_err());
-        call["function"]["arguments"] = json!(r#"{"tool":"invoke","id":1,"action":"click"}"#);
-        assert!(parse_response(response(json!([call]))).is_err());
+    fn accepts_only_one_complete_unambiguous_function_call() {
+        let call = json!({"type":"function","function":{"name":"wait","arguments":"{}"}});
+        let reply = json!({"choices":[{"finish_reason":"tool_calls","message":{"refusal":null,"tool_calls":[call]}}]});
+        let parse = |value: &Value| parse_response(&serde_json::to_vec(value).unwrap());
+        assert_eq!(parse(&reply).unwrap(), Call::Wait {});
+        for reason in ["length", "content_filter", "stop", "function_call"] {
+            let mut invalid = reply.clone();
+            invalid["choices"][0]["finish_reason"] = json!(reason);
+            assert!(parse(&invalid).is_err());
+        }
+        let mut refusal = reply.clone();
+        refusal["choices"][0]["message"]["refusal"] = json!("Cannot do this");
+        assert!(parse(&refusal).is_err());
+        for calls in [
+            json!([call, call]),
+            json!([{"type":"function","function":{"name":"wait","arguments":"[]"}}]),
+            json!([{"type":"function","function":{"name":"wait","arguments":r#"{"tool":"wait"}"#}}]),
+            json!([{"type":"function","function":{"name":"invoke","arguments":r#"{"id":1,"id":2,"action":"click"}"#}}]),
+            json!([{"type":"function","function":{"name":"wait","arguments":r#"{"summary":"done"}"#}}]),
+        ] {
+            let mut invalid = reply.clone();
+            invalid["choices"][0]["message"]["tool_calls"] = calls;
+            assert!(parse(&invalid).is_err());
+        }
     }
     #[test]
     fn endpoint_restrictions() {
