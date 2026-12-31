@@ -1,0 +1,23 @@
+[package]
+name = "skydive-harness"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Policy-gated Linux desktop agents with offline replay and state-based evals"
+repository = "https://github.com/ItayCohen-Prog/skydive-harness"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "signal", "time", "sync"] }
+zbus = { version = "6.6", default-features = false, features = ["tokio", "proxy"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[workspace]

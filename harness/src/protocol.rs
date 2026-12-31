@@ -1,0 +1,90 @@
+//! The entire model-facing capability surface. No bus names or paths in calls.
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_NODES: usize = 256;
+pub const MAX_STEPS: u32 = 100;
+pub const MAX_TEXT: usize = 4096;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Observation {
+    pub app: String,
+    pub nodes: Vec<Node>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Node {
+    pub id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u32>,
+    pub role: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub actions: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub editable: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub states: Vec<String>,
+}
+
+impl Node {
+    pub fn new(step: u32, index: usize, role: &str, name: &str) -> Self {
+        Self {
+            id: step * 1000 + index as u32,
+            parent: None,
+            role: role.into(),
+            name: name.into(),
+            actions: vec![],
+            editable: false,
+            states: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Call {
+    Invoke { id: u32, action: String },
+    SetText { id: u32, text: String },
+    Wait {},
+    Finish { summary: String },
+}
+
+impl Call {
+    pub fn target<'a>(&self, observation: &'a Observation) -> Result<Option<&'a Node>> {
+        let id = match self {
+            Self::Finish { summary } => {
+                ensure!(
+                    !summary.trim().is_empty() && summary.len() <= MAX_TEXT,
+                    "Invalid summary"
+                );
+                return Ok(None);
+            }
+            Self::Wait {} => return Ok(None),
+            Self::SetText { id, text } => {
+                ensure!(
+                    text.len() <= MAX_TEXT && !text.contains('\0'),
+                    "Invalid replacement text"
+                );
+                id
+            }
+            Self::Invoke { id, .. } => id,
+        };
+        let target = observation
+            .nodes
+            .iter()
+            .find(|n| n.id == *id)
+            .context("Unknown or stale node ID")?;
+        match self {
+            Self::Invoke { action, .. } => {
+                ensure!(target.actions.contains(action), "Unavailable action")
+            }
+            Self::SetText { .. } => ensure!(target.editable, "Node is not editable"),
+            _ => unreachable!(),
+        }
+        Ok(Some(target))
+    }
+}
