@@ -65,7 +65,7 @@ the ordered observation, proposal, policy outcome and result. Replay offline,
 checking the protocol and re-executing deterministic fixture transitions.
 Real app playback reconstructs the recorded timeline only. Never reopen the
 bus, invoke a model or treat historical approval as a permission. The trace is
-a private debugging artifact, not a signed audit log.
+a private debugging artifact. It carries no signature.
 
 ## Grade final state separately from the agent
 
@@ -74,4 +74,14 @@ execution-based grading. Follow that pattern at two scales. Small deterministic
 fixtures make errors reproducible without a desktop. A disposable GTK session
 exercises real AT-SPI discovery and mutation. A scripted reference agent tests
 the machinery. Its score says nothing about a particular LLM. This suite is
-a regression test, not a general desktop leaderboard.
+a regression test. Its results do not generalize to arbitrary desktops.
+
+## Measure startup at the point of useful work
+
+[OSWorld-Human](https://openreview.net/pdf?id=sV3n6mYy7J) distinguishes
+model time from environment work. A faster help command says little about
+desktop readiness. Time fresh processes against a real accessibility tree. Keep acquisition,
+decoding and fresh input checks even where skipping them would improve a
+number. The [measurements](PERFORMANCE.md) record both the gains and a
+variable GTK p95. Limit concurrent reads to eight to reduce round trips
+without issuing requests for the entire tree at once.
