@@ -3,7 +3,13 @@
 set -euo pipefail
 binary=$(realpath "${1:?pass a built skydive-harness executable}")
 bench=0
-if [[ ${2:-} == --bench ]]; then bench=1; fi
+shift
+case "${1:-}" in
+  --bench) bench=1; shift ;;
+  --eval) shift; out=$(realpath -m "${1:?choose a new trace directory}"); shift; set -- --eval "$out" "$@" ;;
+  "") ;;
+  *) echo 'Expected --bench or --eval DIR [--endpoint URL --model NAME]' >&2; exit 2 ;;
+esac
 test_script=$(realpath "$(dirname "$0")/desktop.py")
 [[ -x "$binary" ]]
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/harness.XXXXXXXX")
@@ -26,7 +32,7 @@ env -i BENCH="$bench" PATH=/usr/bin:/bin HOME="$scratch" TMPDIR="$scratch" XDG_R
       for display in "$HOME"/wayland-*; do
         if [[ -S $display ]]; then
           export WAYLAND_DISPLAY="$display"
-          timeout 60 python3 -I "$1" "$2"
+          timeout 420 python3 -I "$@"
           exit
         fi
       done
@@ -34,4 +40,4 @@ env -i BENCH="$bench" PATH=/usr/bin:/bin HOME="$scratch" TMPDIR="$scratch" XDG_R
     done
     cat sway.log >&2
     exit 1
-  ' -- "$test_script" "$binary"
+  ' -- "$test_script" "$binary" "$@"

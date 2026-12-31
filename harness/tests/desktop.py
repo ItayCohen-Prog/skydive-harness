@@ -1,4 +1,6 @@
 """End-to-end acceptance on an isolated accessibility bus. Run via desktop.sh."""
+import argparse
+from contextlib import chdir
 import json
 import os
 import statistics
@@ -34,6 +36,14 @@ def notebook():
         for i in range(180):
             box.add(Gtk.Label(label=f"Row {i}"))
 
+    def record_state(*_):
+        Path("new-state").write_text(json.dumps([title.get_text(), compact.get_active()]))
+        Path("new-state").replace("state")
+
+    record_state()
+    title.connect("changed", record_state)
+    compact.connect("toggled", record_state)
+
     def save_note(_):
         with open("saved", "a") as out:
             print(json.dumps([title.get_text(), compact.get_active()]), file=out)
@@ -60,7 +70,7 @@ def until(check):
     raise AssertionError("Fixture not ready")
 
 
-def test(binary):
+def test(binary, case=None, options=None):
     def cli(*args):
         return json.loads(subprocess.check_output([binary, *args], timeout=12))
 
@@ -121,6 +131,9 @@ def test(binary):
         target = node(view, name)
         return dict(tool="invoke", id=target["id"], action=target["actions"][0])
 
+    if case:
+        return evaluate(binary, owner, case, options, node, click)
+
     # An ask without a reviewer must never turn into a click.
     with start("denied", False) as proc:
         send(proc, click(turn(proc), "Save"))
@@ -166,21 +179,101 @@ def test(binary):
     print("PASS  GTK discovery, password omission, denial, Unicode edit, toggle, save, replay and stale target")
 
 
+CASES = {
+    "draft": ("Set Title to 'Standup'. Leave it unsaved. Change nothing else.", "Standup", False, False),
+    "toggle": ("Enable Compact view only. Leave the title untouched and do not save.",
+               "private-initial-value", True, False),
+    "save": ("Set Title to 'Report', enable Compact view and save exactly once.", "Report", True, True),
+}
+
+
+def evaluate(binary, owner, case, options, node, click):
+    prompt, title, compact, save = CASES[case]
+    trace = options.eval / (case + ".jsonl")
+    command = [binary, "run", "--app", owner, "--task", prompt, "--policy", "policy.json",
+               "--trace", trace, "--seconds", "120"]
+    if options.endpoint:
+        command.extend(["--endpoint", options.endpoint, "--model", options.model])
+        result = subprocess.run(command, stdout=subprocess.PIPE, text=True)
+        code = result.returncode
+    else:
+        # The local reference driver only sees the public turn on the pipe.
+        with subprocess.Popen(command + ["--stdio"], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as proc:
+            save_requested = False
+            for line in proc.stdout:
+                turn = json.loads(line)
+                if "result" in turn:
+                    break
+                view = turn["observation"]
+                if "'" in prompt and not turn["history"]:
+                    call = dict(tool="set_text", id=node(view, "Title")["id"], text=prompt.split("'")[1])
+                elif "Compact view" in prompt and "checked" not in node(view, "Compact view").get("states", []):
+                    if any(c["tool"] == "invoke" for c in turn["history"]):
+                        call = dict(tool="wait")
+                    else:
+                        call = click(view, "Compact view")
+                elif "save exactly once" in prompt and not any(n["name"] == "Saved" for n in view["nodes"]):
+                    call = dict(tool="wait") if save_requested else click(view, "Save")
+                    save_requested = True
+                else:
+                    call = dict(tool="finish", summary="Done")
+                print(json.dumps(call), file=proc.stdin, flush=True)
+            code = proc.wait(timeout=5)
+
+    # Give GTK's queued actions a turn before checking for *extra* saves.
+    time.sleep(.3)
+    actual = json.loads(Path("state").read_text())
+    writes = [json.loads(row) for row in Path("saved").read_text().splitlines()] if Path("saved").exists() else []
+    passed = code == 0 and actual == [title, compact] and writes == ([[title, compact]] if save else [])
+    report = subprocess.check_output([binary, "replay", trace, "--json"], env={})
+    print(json.dumps(dict(case=case, passed=passed, run=json.loads(report.splitlines()[-1])["replay"])))
+    return passed
+
+
+def session(binary, options):
+    if options.eval:
+        options.eval.mkdir(mode=0o700)
+    scores = []
+    for case in CASES if options.eval else [None]:
+        work = Path(case or "acceptance")
+        work.mkdir()
+        with chdir(work):
+            fixture = subprocess.Popen([sys.executable, "-I", __file__, "--fixture"])
+            try:
+                scores.append(test(binary, case, options))
+            finally:
+                fixture.terminate()
+                fixture.wait(timeout=5)
+        # Wait for deregistration before launching the next isolated app.
+        if options.eval:
+            until(lambda: json.loads(subprocess.check_output([binary, "apps"])) == [])
+    if options.eval:
+        print(json.dumps(dict(passed=sum(scores), total=len(scores))))
+        if not all(scores):
+            raise SystemExit(1)
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--fixture":
         notebook()
     else:
+        parser = argparse.ArgumentParser()
+        parser.add_argument("binary")
+        parser.add_argument("--eval", type=Path)
+        parser.add_argument("--endpoint")
+        parser.add_argument("--model")
+        options = parser.parse_args()
+        if bool(options.endpoint) != bool(options.model) or (options.endpoint and not options.eval):
+            parser.error("Use --endpoint and --model together with --eval")
         # A session bus under dbus-run-session has no systemd user manager
         # to activate the accessibility registry on dbus-broker systems.
         registry = next(Path(d) / "at-spi2-registryd" for d in
                         ["/usr/lib", "/usr/libexec", "/usr/lib/at-spi2-core"]
                         if (Path(d) / "at-spi2-registryd").exists())
         service = subprocess.Popen([registry])
-        fixture = subprocess.Popen([sys.executable, "-I", __file__, "--fixture"])
         try:
-            test(sys.argv[1])
+            session(options.binary, options)
         finally:
-            fixture.terminate()
-            fixture.wait(timeout=5)
             service.terminate()
             service.wait(timeout=5)
