@@ -116,6 +116,8 @@ struct Choice {
 
 #[derive(Deserialize, Serialize)]
 struct Message {
+    role: Option<String>,
+    function_call: Option<Value>,
     refusal: Option<Value>,
     tool_calls: [ToolCall; 1],
 }
@@ -148,6 +150,12 @@ fn parse_response(bytes: &[u8]) -> Result<Call> {
     ensure!(
         reply.error.is_none()
             && choice.finish_reason == "tool_calls"
+            && choice
+                .message
+                .role
+                .as_deref()
+                .is_none_or(|role| role == "assistant")
+            && choice.message.function_call.is_none()
             && choice.message.refusal.is_none(),
         "Model did not complete a tool call"
     );
@@ -285,6 +293,14 @@ mod tests {
         ] {
             assert!(parse(&malformed).is_err());
         }
+        let mut conflict = reply.clone();
+        conflict["choices"][0]["message"]["function_call"] =
+            json!({"name":"finish","arguments":"{}"});
+        assert!(parse(&conflict).is_err());
+        conflict["choices"][0]["message"]["function_call"] = Value::Null;
+        assert_eq!(parse(&conflict).unwrap(), Call::Wait {});
+        conflict["choices"][0]["message"]["role"] = json!("user");
+        assert!(parse(&conflict).is_err());
         let mut refusal = reply.clone();
         refusal["choices"][0]["message"]["refusal"] = json!("Cannot do this");
         assert!(parse(&refusal).is_err());
