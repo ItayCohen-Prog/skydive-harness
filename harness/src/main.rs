@@ -301,9 +301,11 @@ async fn execute(command: Command) -> Result<bool> {
                 passed += usize::from(success);
                 println!("{}", json!({"case":task,"result":report}));
                 if let Err(error) = outcome {
-                    eprintln!("Model or driver error: {error:#}");
+                    eprintln!("Model or driver error: {:?}", format!("{error:#}"));
                 }
-                if report.outcome == Outcome::Cancelled {
+                // Don't begin another task while the previous pipe or terminal
+                // reader is still waiting for input after a timeout.
+                if matches!(report.outcome, Outcome::Cancelled | Outcome::TimedOut) {
                     break;
                 }
             }
