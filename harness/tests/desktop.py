@@ -176,6 +176,23 @@ def test(binary, case=None, options=None):
     assert "private-" not in Path("write.jsonl").read_text()
     playback = subprocess.check_output([binary, "replay", "write.jsonl", "--json"], env={})
     assert json.loads(playback.splitlines()[-1])["replay"]["outcome"] == "finished"
+    for damage in ("owner", "app", "inactive", "parent", "role"):
+        records = [json.loads(line) for line in Path("write.jsonl").read_text().splitlines()]
+        view = records[1]["event"]["view"]
+        title = node(view, "Title")
+        if damage == "owner":
+            records[0]["event"]["spec"]["source"]["at_spi"]["owner"] = ""
+        elif damage == "app":
+            view["nodes"][0]["name"] = "WrongApp"
+        elif damage == "inactive":
+            title["states"] = ["inactive"]
+        elif damage == "parent":
+            title.pop("parent")
+        elif damage == "role":
+            title["role"] = "password text"
+        Path("invalid.jsonl").write_text("".join(json.dumps(row) + "\n" for row in records))
+        bad = subprocess.run([binary, "replay", "invalid.jsonl"], env={}, capture_output=True)
+        assert bad.returncode == 1 and b"replay" not in bad.stdout, damage
 
     # Even a matching allow rule is stale if the app changes under the model.
     with start("stale") as proc:

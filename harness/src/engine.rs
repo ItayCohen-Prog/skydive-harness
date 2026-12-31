@@ -38,8 +38,10 @@ impl Spec {
             !self.task.trim().is_empty() && self.task.len() <= MAX_TEXT,
             "Provide a task of up to {MAX_TEXT} bytes"
         );
-        if let Source::Fixture(task) = self.source {
-            ensure!(self.task == task.prompt(), "Fixture task mismatch");
+        ensure!(!self.agent.trim().is_empty(), "Missing agent");
+        match &self.source {
+            Source::Fixture(task) => ensure!(self.task == task.prompt(), "Fixture task mismatch"),
+            Source::AtSpi { owner } => crate::atspi::validate_owner(owner)?,
         }
         self.policy.validate()
     }

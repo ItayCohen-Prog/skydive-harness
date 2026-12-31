@@ -3,7 +3,7 @@ use crate::{
     engine::{Outcome, Source, Spec},
     eval::Fixture,
     policy::Verdict,
-    protocol::{Call, MAX_NODES, Observation},
+    protocol::{Call, Observation},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -139,24 +139,14 @@ pub fn replay(path: &Path, mut visit: impl FnMut(&Record)) -> Result<Report> {
                     view: current,
                 },
             ) => {
-                ensure!(
-                    step == steps + 1 && current.nodes.len() <= MAX_NODES,
-                    "Invalid step"
-                );
-                for (i, node) in current.nodes.iter().enumerate() {
-                    ensure!(
-                        node.id == step * 1000 + i as u32
-                            && node
-                                .parent
-                                .is_none_or(|p| (step * 1000..node.id).contains(&p)),
-                        "Invalid node ID"
-                    );
-                }
+                ensure!(step == steps + 1, "Invalid step");
                 if let Some(f) = &fixture {
                     ensure!(
                         current == f.snapshot(step),
                         "Fixture diverged at step {step}"
                     );
+                } else {
+                    crate::atspi::validate_view(&current, step)?;
                 }
                 steps = step;
                 view = Some(current);

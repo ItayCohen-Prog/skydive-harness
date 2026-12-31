@@ -20,6 +20,60 @@ const RPC: Duration = Duration::from_secs(2);
 const SCAN: Duration = Duration::from_secs(10);
 type Object = (String, OwnedObjectPath);
 
+pub(crate) fn validate_owner(owner: &str) -> Result<()> {
+    ensure!(
+        owner.starts_with(':') && zbus::names::UniqueName::try_from(owner).is_ok(),
+        "Select the unique owner shown by apps, e.g. :1.42"
+    );
+    Ok(())
+}
+
+// Replay must enforce the same contract as the driver, even with no bus.
+pub(crate) fn validate_view(view: &Observation, step: u32) -> Result<()> {
+    let root = view.nodes.first().context("Missing application root")?;
+    ensure!(
+        root.name == view.app && root.role == "application" && root.parent.is_none(),
+        "Inconsistent application root"
+    );
+    ensure!(view.nodes.len() <= MAX_NODES, "Too many nodes");
+    let start = step * 1000;
+    let mut previous_parent = start;
+    for (i, node) in view.nodes.iter().enumerate() {
+        ensure!(node.id == start + i as u32, "Invalid node ID");
+        if i > 0 {
+            let parent = node.parent.context("Detached node")?;
+            ensure!(
+                (previous_parent..node.id).contains(&parent),
+                "Invalid parent order"
+            );
+            previous_parent = parent;
+        }
+        ensure!(
+            !node.role.is_empty()
+                && node.role.len() <= 128
+                && node.role != "password text"
+                && node.name.len() <= 1024
+                && node.actions.len() <= 16
+                && node.actions.iter().all(|a| !a.is_empty() && a.len() <= 128),
+            "Invalid AT-SPI metadata"
+        );
+        let mut states = [
+            "checked", "expanded", "focused", "pressed", "selected", "inactive",
+        ]
+        .into_iter();
+        for state in &node.states {
+            ensure!(states.any(|key| key == state), "Invalid widget state");
+            if state == "inactive" {
+                ensure!(
+                    !node.editable && node.actions.is_empty(),
+                    "Inactive widget exposed actions"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn proxy<'a>(
     bus: &Connection,
     owner: &'a str,
@@ -97,10 +151,7 @@ struct Entry {
 
 impl Linux {
     pub async fn open(owner: &str) -> Result<Self> {
-        ensure!(
-            owner.starts_with(':'),
-            "Select the unique owner shown by apps, e.g. :1.42"
-        );
+        validate_owner(owner)?;
         timeout(SCAN, async {
             let bus = connect().await?;
             let mut candidates = roots(&bus).await?.into_iter().filter(|(o, _)| o == owner);
@@ -220,14 +271,13 @@ impl Linux {
             .context("Missing application root")?
             .name
             .clone();
-        Ok((
-            Observation {
-                app,
-                nodes,
-                truncated,
-            },
-            paths,
-        ))
+        let view = Observation {
+            app,
+            nodes,
+            truncated,
+        };
+        validate_view(&view, step)?;
+        Ok((view, paths))
     }
 }
 
