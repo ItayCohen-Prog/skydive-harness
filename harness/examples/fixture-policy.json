@@ -1,0 +1,11 @@
+{
+  "default": "deny",
+  "rules": [
+    {"effect":"allow", "app":"Notebook", "tool":"set_text", "role":"entry", "name":"Title"},
+    {"effect":"allow", "app":"Notebook", "tool":"invoke", "role":"button", "name":"Save", "action":"click"},
+    {"effect":"allow", "app":"Notebook", "tool":"invoke", "role":"button", "name":"Confirm", "action":"click"},
+    {"effect":"allow", "app":"Notebook", "tool":"invoke", "role":"button", "name":"Cancel", "action":"click"},
+    {"effect":"allow", "app":"Notebook", "tool":"invoke", "role":"check box", "name":"Compact view", "action":"click"},
+    {"effect":"allow", "app":"Notebook", "tool":"invoke", "role":"check box", "name":"Notifications", "action":"click"}
+  ]
+}

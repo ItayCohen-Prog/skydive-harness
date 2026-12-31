@@ -88,3 +88,29 @@ impl Call {
         Ok(Some(target))
     }
 }
+
+/// Each successful call is followed by a fresh observation. Implementations
+/// must check target identity again before dispatching to a mutable desktop.
+pub trait Desktop {
+    fn observe(&mut self, step: u32) -> impl Future<Output = Result<Observation>>;
+    fn execute(
+        &mut self,
+        step: u32,
+        view: &Observation,
+        call: &Call,
+    ) -> impl Future<Output = Result<()>>;
+}
+
+#[derive(Serialize)]
+pub struct Turn<'a> {
+    pub task: &'a str,
+    pub step: u32,
+    pub remaining: u32,
+    pub observation: &'a Observation,
+    /// Successfully executed calls. Older node IDs are never valid targets.
+    pub history: &'a [Call],
+}
+
+pub trait Agent {
+    fn next(&mut self, turn: Turn<'_>) -> impl Future<Output = Result<Call>>;
+}
