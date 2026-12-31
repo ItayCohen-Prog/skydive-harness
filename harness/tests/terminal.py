@@ -41,7 +41,37 @@ def stalled_output(binary, cancel):
     assert json.loads(last)["event"] == {"type": "end", "outcome": out}
 
 
+def model_errors(binary):
+    # The valid suffix of one oversized line must never act on another case.
+    suffix = b'{"tool":"set_text","id":1000,"text":"Hello draft"}\n'
+    proc = subprocess.run([binary, "eval", "--stdio", "--out", "oversize"],
+                          input=b" " * 65536 + suffix, capture_output=True, timeout=3)
+    assert proc.returncode == 1
+    assert [p.name for p in Path("oversize").iterdir()] == ["draft.jsonl"]
+    assert json.loads(proc.stdout.splitlines()[-1]) == {"passed": 0, "total": 4}
+
+    with tempfile.TemporaryFile() as model:
+        model.write(json.dumps({"tool": "a" * 60000}).encode() + b"\n")
+        model.seek(0)
+        read_fd, write_fd = os.pipe()
+        try:
+            size = fcntl.fcntl(write_fd, fcntl.F_SETPIPE_SZ, 4096)
+            os.write(write_fd, b"x" * size)  # Fill even before the first diagnostic.
+            proc = subprocess.run([binary, "eval", "--case", "draft", "--stdio",
+                                   "--seconds", "1", "--out", "blocked-errors"],
+                                  stdin=model, stdout=subprocess.PIPE, stderr=write_fd, timeout=3)
+            assert proc.returncode == 1
+            assert json.loads(proc.stdout.splitlines()[-1]) == {"passed": 0, "total": 1}
+            last = Path("blocked-errors/draft.jsonl").read_text().splitlines()[-1]
+            assert json.loads(last)["event"] == {"type": "end", "outcome": "error"}
+        finally:
+            os.close(write_fd)
+            os.close(read_fd)
+    print("PASS  lost framing stops the suite and unread diagnostics cannot block exit")
+
+
 def test(binary, work):
+    model_errors(binary)
     Path("ask.json").write_text('{"default":"ask"}')
     master, slave = pty.openpty()
 

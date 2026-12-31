@@ -104,8 +104,9 @@ only the current observation. A `result` line ends a run or one eval case.
 A suite ends with `passed` and `total`. Check the exit code too. Invalid input,
 denial, cancellation, exhausted limits and failed grades all return nonzero.
 The default budget is 16 calls and 120 seconds per task, including review.
-Limits are 100 calls and 3,600 seconds. A timeout or cancellation stops the
-suite. Timeouts cannot undo an already issued action.
+Limits are 100 calls and 3,600 seconds. A timeout, cancellation, or model or driver error stops the suite.
+A malformed message never carries over into the next task. Diagnostics
+are bounded and may be dropped if stderr stalls. Timeouts cannot undo an already issued action.
 If the reader stops draining stdout, a cancelled or timed-out turn can
 leave a partial line. The CLI then omits the report, returns nonzero and
 leaves the outcome in the trace. Report delivery has a separate 500 ms limit.

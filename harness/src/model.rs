@@ -200,7 +200,7 @@ impl Agent for Model {
                     if !bytes.ends_with(b"\n") {
                         bail!("Model pipe closed or exceeded 64 KiB")
                     }
-                    serde_json::from_slice(&bytes).context("Invalid tool call")
+                    serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("Invalid tool call"))
                 })
                 .await?
             }

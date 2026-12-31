@@ -142,12 +142,27 @@ impl Options {
     }
 }
 
+// Diagnostics are best effort. A parent that pipes stderr without draining
+// it must not prevent cancellation, trace finalization or process exit.
+async fn diagnostic(message: impl AsRef<str>) {
+    use std::os::fd::AsFd;
+    let Ok(fd) = std::io::stderr().as_fd().try_clone_to_owned() else {
+        return;
+    };
+    let line = message.as_ref().chars().take(512).collect::<String>();
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_millis(100),
+        model::blocking(move || writeln!(fs::File::from(fd), "{line}")),
+    )
+    .await;
+}
+
 struct Terminal(bool);
 
 impl Reviewer for Terminal {
     async fn approve(&mut self, view: &Observation, target: &Node, call: &Call) -> bool {
         if !self.0 {
-            eprintln!("Review required. No --interactive terminal enabled.");
+            diagnostic("Review required. No --interactive terminal enabled.").await;
             return false;
         }
         // Bind the response to this snapshot and this request. Queued input or
@@ -266,7 +281,7 @@ async fn execute(command: Command) -> Result<bool> {
                 None => run_dir(None)?.join("run.jsonl"),
             };
             let mut log = Trace::create(&path)?;
-            eprintln!("Private trace {path:?}");
+            diagnostic(format!("Private trace {path:?}")).await;
             let status = run(
                 &spec,
                 &mut desktop,
@@ -298,7 +313,7 @@ async fn execute(command: Command) -> Result<bool> {
                 .map(|t| Ok((t, options.spec(Source::Fixture(t), t.prompt().into())?)))
                 .collect::<Result<Vec<_>>>()?;
             let dir = run_dir(out)?;
-            eprintln!("Private traces {dir:?}");
+            diagnostic(format!("Private traces {dir:?}")).await;
             let mut passed = 0;
             for (task, spec) in &specs {
                 let name = serde_json::to_value(task)?;
@@ -322,11 +337,14 @@ async fn execute(command: Command) -> Result<bool> {
                 passed += usize::from(success);
                 model.report(json!({"case":task,"result":report})).await?;
                 if let Err(error) = outcome {
-                    eprintln!("Model or driver error: {:?}", format!("{error:#}"));
+                    diagnostic(format!("Model or driver error: {:?}", format!("{error:#}"))).await;
                 }
-                // Don't begin another task while the previous pipe or terminal
-                // reader is still waiting for input after a timeout.
-                if matches!(report.outcome, Outcome::Cancelled | Outcome::TimedOut) {
+                // Never reuse an interrupted reader or a stream that may
+                // still contain the suffix of an oversized model reply.
+                if matches!(
+                    report.outcome,
+                    Outcome::Cancelled | Outcome::TimedOut | Outcome::Error
+                ) {
                     break;
                 }
             }
@@ -345,7 +363,7 @@ async fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
-            eprintln!("skydive-harness: {:?}", format!("{e:#}"));
+            diagnostic(format!("skydive-harness: {:?}", format!("{e:#}"))).await;
             ExitCode::FAILURE
         }
     }
