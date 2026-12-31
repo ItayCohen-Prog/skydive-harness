@@ -2,7 +2,7 @@
 //! used for discovery only. A selected application cannot redirect traversal.
 use crate::protocol::{Call, Desktop, MAX_NODES, Node, Observation};
 use anyhow::{Context, Result, bail, ensure};
-use futures_util::{StreamExt, stream};
+use futures_util::{StreamExt, future::try_join_all, stream};
 use serde::Serialize;
 use std::{
     collections::{HashSet, VecDeque},
@@ -119,7 +119,7 @@ impl Linux {
         .context("AT-SPI connection timed out")?
     }
 
-    async fn entry(&self, path: &str, step: u32, index: usize) -> Result<Option<Entry>> {
+    async fn entry(&self, path: &str, step: u32) -> Result<Option<Entry>> {
         let p = proxy(&self.bus, &self.owner, path, ACCESSIBLE).await?;
         let role_id: u32 = p.call("GetRole", &()).await?;
         if role_id == PASSWORD_TEXT {
@@ -152,7 +152,7 @@ impl Linux {
             role.len() <= 128 && name.len() <= 1024,
             "Oversized AT-SPI label"
         );
-        let mut node = Node::new(step, index, &role, &name);
+        let mut node = Node::new(step, 0, &role, &name);
         for (bit, label) in [
             (4, "checked"),
             (10, "expanded"),
@@ -185,28 +185,35 @@ impl Linux {
         let mut nodes = vec![];
         let mut paths = vec![];
         let mut truncated = false;
-        while let Some((path, parent)) = queue.pop_front() {
-            let Some(Entry { mut node, children }) = self.entry(&path, step, nodes.len()).await?
-            else {
-                continue;
-            };
-            node.parent = parent;
-            for (owner, child) in children {
-                if seen.len() >= MAX_NODES {
-                    truncated = true;
-                    break;
-                }
-                if !owner.is_empty() && owner != self.owner {
-                    truncated = true;
+        // Pipeline independent reads, preserving breadth-first order even
+        // when D-Bus replies arrive out of order. Refs skip omitted nodes.
+        while !queue.is_empty() {
+            let batch: Vec<_> = queue.drain(..queue.len().min(8)).collect();
+            let entries =
+                try_join_all(batch.iter().map(|(path, _)| self.entry(path, step))).await?;
+            for ((path, parent), entry) in batch.into_iter().zip(entries) {
+                let Some(Entry { mut node, children }) = entry else {
                     continue;
+                };
+                node.id += nodes.len() as u32;
+                node.parent = parent;
+                for (owner, child) in children {
+                    if seen.len() >= MAX_NODES {
+                        truncated = true;
+                        break;
+                    }
+                    if !owner.is_empty() && owner != self.owner {
+                        truncated = true;
+                        continue;
+                    }
+                    let child = child.to_string();
+                    if seen.insert(child.clone()) {
+                        queue.push_back((child, Some(node.id)));
+                    }
                 }
-                let child = child.to_string();
-                if seen.insert(child.clone()) {
-                    queue.push_back((child, Some(node.id)));
-                }
+                paths.push(path);
+                nodes.push(node);
             }
-            paths.push(path);
-            nodes.push(node);
         }
         let app = nodes
             .first()
