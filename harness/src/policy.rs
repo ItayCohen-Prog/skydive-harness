@@ -1,5 +1,5 @@
 //! Denial takes precedence, independent of rule order.
-use crate::protocol::{Call, Node};
+use crate::protocol::{Call, Node, Observation};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +68,22 @@ impl Policy {
         Ok(())
     }
 
-    pub fn decide(&self, app: &str, target: &Node, call: &Call) -> Verdict {
+    pub fn decide(&self, view: &Observation, target: &Node, call: &Call) -> Verdict {
+        let verdict = self.match_rule(&view.app, target, call);
+        // A rule such as "Save" can't distinguish two windows. Never
+        // automatically authorize an ambiguous or partially observed target.
+        if verdict == Verdict::Allow
+            && (view.truncated
+                || view.nodes.iter().any(|other| {
+                    other.id != target.id && other.name == target.name && other.role == target.role
+                }))
+        {
+            return Verdict::Ask;
+        }
+        verdict
+    }
+
+    fn match_rule(&self, app: &str, target: &Node, call: &Call) -> Verdict {
         let mut result = None;
         for rule in &self.rules {
             if rule.app != app || rule.name != target.name || rule.role != target.role {
@@ -102,6 +117,28 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn duplicated_or_partial_trees_require_review() {
+        let policy: Policy =
+            serde_json::from_str(include_str!("../examples/fixture-policy.json")).unwrap();
+        let target = Node::new(1, 0, "button", "Save");
+        let call = Call::Invoke {
+            id: target.id,
+            action: "click".into(),
+        };
+        let mut view = Observation {
+            app: "Notebook".into(),
+            nodes: vec![target.clone()],
+            truncated: false,
+        };
+        assert_eq!(policy.decide(&view, &target, &call), Verdict::Allow);
+        view.truncated = true;
+        assert_eq!(policy.decide(&view, &target, &call), Verdict::Ask);
+        view.truncated = false;
+        view.nodes.push(Node::new(1, 1, "button", "Save"));
+        assert_eq!(policy.decide(&view, &target, &call), Verdict::Ask);
+    }
+
+    #[test]
     fn strict_schema_and_safe_defaults() {
         for bad in [
             r#"{"default":"allow"}"#,
@@ -116,14 +153,14 @@ mod tests {
             id: target.id,
             action: "click".into(),
         };
-        assert_eq!(policy.decide("Demo", &target, &call), Verdict::Ask);
+        assert_eq!(policy.match_rule("Demo", &target, &call), Verdict::Ask);
         for effect in [Verdict::Allow, Verdict::Ask, Verdict::Deny] {
             policy.rules.push(serde_json::from_value(json!({"app":"Demo","role":"button","name":"Save","tool":"invoke","action":"click","effect":effect})).unwrap());
             policy.validate().unwrap();
-            assert_eq!(policy.decide("Demo", &target, &call), effect);
+            assert_eq!(policy.match_rule("Demo", &target, &call), effect);
             policy.rules.reverse();
-            assert_eq!(policy.decide("Demo", &target, &call), effect);
-            assert_eq!(policy.decide("Elsewhere", &target, &call), Verdict::Ask);
+            assert_eq!(policy.match_rule("Demo", &target, &call), effect);
+            assert_eq!(policy.match_rule("Elsewhere", &target, &call), Verdict::Ask);
         }
         policy.rules[0].action = None;
         assert!(policy.validate().is_err());

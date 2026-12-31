@@ -118,7 +118,7 @@ async fn drive(
             return Ok(Outcome::InvalidCall);
         };
         if let Some(target) = target {
-            let verdict = spec.policy.decide(&view.app, target, &call);
+            let verdict = spec.policy.decide(&view, target, &call);
             let permitted = match verdict {
                 Verdict::Deny => false,
                 Verdict::Allow => true,

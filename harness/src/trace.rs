@@ -166,11 +166,9 @@ pub fn replay(path: &Path, mut visit: impl FnMut(&Record)) -> Result<Report> {
                 let current = view.as_ref().unwrap();
                 let next_phase = match next.target(current) {
                     Err(_) => Phase::End(Outcome::InvalidCall),
-                    Ok(Some(target)) => Phase::Gate(spec.as_ref().unwrap().policy.decide(
-                        &current.app,
-                        target,
-                        &next,
-                    )),
+                    Ok(Some(target)) => {
+                        Phase::Gate(spec.as_ref().unwrap().policy.decide(current, target, &next))
+                    }
                     Ok(None) if matches!(next, Call::Wait {}) => Phase::Apply,
                     Ok(None) => Phase::End(Outcome::Finished),
                 };

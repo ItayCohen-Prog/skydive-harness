@@ -255,7 +255,7 @@ async fn execute(command: Command) -> Result<bool> {
                 &mut Terminal(options.interactive),
                 &mut log,
             )
-            .await?;
+            .await;
             let mut summary = None;
             let report = trace::replay(&path, |e| {
                 if let Event::Propose {
@@ -266,7 +266,7 @@ async fn execute(command: Command) -> Result<bool> {
                 }
             })?;
             println!("{}", json!({"result":report,"summary":summary}));
-            return Ok(status == Outcome::Finished);
+            return Ok(status? == Outcome::Finished);
         }
         Command::Eval { case, out, options } => {
             let mut model = options.model(true)?;
