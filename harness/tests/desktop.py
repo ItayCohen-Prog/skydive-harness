@@ -1,5 +1,7 @@
 """End-to-end acceptance on an isolated accessibility bus. Run via desktop.sh."""
 import json
+import os
+import statistics
 from pathlib import Path
 import subprocess
 import sys
@@ -27,6 +29,10 @@ def notebook():
     status = Gtk.Label(label="Unsaved")
     for widget in [title, password, compact, save, status]:
         box.add(widget)
+
+    if os.environ["BENCH"] == "1":
+        for i in range(180):
+            box.add(Gtk.Label(label=f"Row {i}"))
 
     def save_note(_):
         with open("saved", "a") as out:
@@ -71,6 +77,17 @@ def test(binary):
     tree = cli("inspect", "--app", owner)
     assert tree["app"] == "HarnessLab" and not tree["truncated"]
     assert "private-" not in json.dumps(tree)
+
+    if os.environ["BENCH"] == "1":
+        samples = []
+        for _ in range(32):
+            start = time.monotonic_ns()
+            view = cli("inspect", "--app", owner)
+            samples.append((time.monotonic_ns() - start) / 1e6)
+            assert len(view["nodes"]) == 187 and not view["truncated"]
+        print(json.dumps(dict(samples=30, nodes=187, median_ms=round(statistics.median(samples[2:]), 2),
+                              p95_ms=round(sorted(samples[2:])[28], 2))))
+        return
 
     def node(view, name):
         return next(item for item in view["nodes"] if item["name"] == name)

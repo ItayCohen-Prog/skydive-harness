@@ -2,6 +2,8 @@
 # Only the explicitly created Wayland socket and D-Bus session are visible.
 set -euo pipefail
 binary=$(realpath "${1:?pass a built skydive-harness executable}")
+bench=0
+if [[ ${2:-} == --bench ]]; then bench=1; fi
 test_script=$(realpath "$(dirname "$0")/desktop.py")
 [[ -x "$binary" ]]
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/harness.XXXXXXXX")
@@ -11,7 +13,7 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-env -i PATH=/usr/bin:/bin HOME="$scratch" TMPDIR="$scratch" XDG_RUNTIME_DIR="$scratch" \
+env -i BENCH="$bench" PATH=/usr/bin:/bin HOME="$scratch" TMPDIR="$scratch" XDG_RUNTIME_DIR="$scratch" \
   LANG=C.UTF-8 GIO_USE_VFS=local GDK_BACKEND=wayland NO_AT_BRIDGE=0 XDG_SESSION_TYPE=wayland \
   WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
   dbus-run-session -- bash -euo pipefail -c '
