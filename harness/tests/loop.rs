@@ -155,7 +155,7 @@ fn reject_stale_ids_unknown_fields_wrong_capabilities_and_batches() {
 }
 
 #[test]
-fn positional_arrays_never_reach_authorization_or_dispatch() {
+fn malformed_calls_and_policies_never_reach_authorization_or_dispatch() {
     let dir = tempdir().unwrap();
     let out = send(
         dir.path(),
@@ -172,6 +172,9 @@ fn positional_arrays_never_reach_authorization_or_dispatch() {
         r#"["deny",[["set_text","Notebook","entry","Title",null,"allow"]]]"#,
         r#"{"default":"deny","rules":[["set_text","Notebook","entry","Title",null,"allow"]]}"#,
         r#"{"default":"deny","default":"ask"}"#,
+        r#"{"default":{"ask":null}}"#,
+        r#"{"default":"deny","rules":[{"app":"Notebook","role":"entry","name":"Title","tool":"set_text","effect":{"allow":null}}]}"#,
+        r#"{"default":"deny","rules":[{"app":"Notebook","role":"entry","name":"Title","tool":{"set_text":null},"effect":"allow"}]}"#,
     ] {
         fs::write(dir.path().join("policy"), bad).unwrap();
         let output = cli(dir.path())
@@ -278,6 +281,8 @@ fn replay_fails_closed_on_corrupt_or_unauthorized_history() {
         text.replace("\"editable\":true", "\"editable\":false"),
         text.replace("\"finished\"", "\"denied\""),
         text.replace(r#""type":"applied""#, r#""type":"applied","tool":"wait""#),
+        text.replace(r#""verdict":"allow""#, r#""verdict":{"allow":null}"#),
+        text.replace(r#""outcome":"finished""#, r#""outcome":{"finished":null}"#),
         text.trim_end().to_owned(),
         format!("{text}{text}"),
     ] {

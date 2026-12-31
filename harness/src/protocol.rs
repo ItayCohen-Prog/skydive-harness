@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Serde also accepts sequences for many derived structs and tagged enums.
 /// Decode the original bytes directly to retain duplicate-field errors. Then
-/// compare the container shapes of supplied fields with the wire schema the
+/// compare supplied fields, including scalar enum tags, with the JSON the
 /// typed value emits. Omitted defaults and unrelated provider metadata are OK.
 pub fn decode<T: serde::de::DeserializeOwned + Serialize>(bytes: &[u8]) -> Result<T> {
     use serde_json::Value;
@@ -25,8 +25,9 @@ pub fn decode<T: serde::de::DeserializeOwned + Serialize>(bytes: &[u8]) -> Resul
                         .zip(values)
                         .all(|(item, value)| matches_shape(item, value))
             }
-            (Value::Object(_) | Value::Array(_), _) => false,
-            _ => true,
+            // Unit variants must be strings. Serde also permits an
+            // externally tagged object with a null payload.
+            _ => schema == input,
         }
     }
 
@@ -34,7 +35,7 @@ pub fn decode<T: serde::de::DeserializeOwned + Serialize>(bytes: &[u8]) -> Resul
     let input = serde_json::from_slice(bytes)?;
     ensure!(
         matches_shape(&serde_json::to_value(&parsed)?, &input),
-        "Expected named JSON objects"
+        "Expected named JSON objects and canonical field values"
     );
     Ok(parsed)
 }
