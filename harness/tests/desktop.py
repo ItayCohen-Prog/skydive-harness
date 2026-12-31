@@ -1,0 +1,169 @@
+"""End-to-end acceptance on an isolated accessibility bus. Run via desktop.sh."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+
+def notebook():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import GLib, Gtk
+
+    GLib.set_prgname("HarnessLab")
+    window = Gtk.Window(title="Notebook")
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    window.add(box)
+    title = Gtk.Entry()
+    title.get_accessible().set_name("Title")
+    title.set_text("private-initial-value")
+    password = Gtk.Entry()
+    password.set_visibility(False)
+    password.set_text("private-password-value")
+    password.get_accessible().set_name("private-password-label")
+    compact = Gtk.CheckButton(label="Compact view")
+    save = Gtk.Button(label="Save")
+    status = Gtk.Label(label="Unsaved")
+    for widget in [title, password, compact, save, status]:
+        box.add(widget)
+
+    def save_note(_):
+        with open("saved", "a") as out:
+            print(json.dumps([title.get_text(), compact.get_active()]), file=out)
+        status.set_text("Saved")
+
+    def change_label():
+        if Path("change").exists():
+            save.set_label("Delete")
+            Path("changed").touch()
+            return False
+        return True
+
+    GLib.timeout_add(25, change_label)
+    save.connect("clicked", save_note)
+    window.show_all()
+    Gtk.main()
+
+
+def until(check):
+    for _ in range(100):
+        if value := check():
+            return value
+        time.sleep(.05)
+    raise AssertionError("Fixture not ready")
+
+
+def test(binary):
+    def cli(*args):
+        return json.loads(subprocess.check_output([binary, *args], timeout=12))
+
+    def registered():
+        proc = subprocess.run([binary, "apps"], capture_output=True, timeout=12)
+        if proc.returncode and b"NameHasNoOwner" in proc.stderr:
+            return None
+        assert proc.returncode == 0, proc.stderr
+        return json.loads(proc.stdout)
+
+    apps = until(registered)
+    assert len(apps) == 1, apps
+    owner = apps[0]["owner"]
+    tree = cli("inspect", "--app", owner)
+    assert tree["app"] == "HarnessLab" and not tree["truncated"]
+    assert "private-" not in json.dumps(tree)
+
+    def node(view, name):
+        return next(item for item in view["nodes"] if item["name"] == name)
+
+    def rule(name, tool):
+        target = node(tree, name)
+        result = dict(app=tree["app"], name=name, role=target["role"], tool=tool, effect="allow")
+        if tool == "invoke":
+            result["action"] = target["actions"][0]
+        return result
+
+    rules = [rule("Title", "set_text"), rule("Compact view", "invoke"), rule("Save", "invoke")]
+    Path("policy.json").write_text(json.dumps({"default": "deny", "rules": rules}))
+
+    def start(label, policy=True):
+        args = [binary, "run", "--app", owner, "--stdio", "--task", label,
+                "--trace", label + ".jsonl", "--seconds", "10"]
+        if policy:
+            args.extend(["--policy", "policy.json"])
+        return subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def turn(proc):
+        line = proc.stdout.readline()
+        assert line and "private-" not in line, line
+        return json.loads(line)["observation"]
+
+    def send(proc, call):
+        print(json.dumps(call), file=proc.stdin, flush=True)
+
+    def click(view, name):
+        target = node(view, name)
+        return dict(tool="invoke", id=target["id"], action=target["actions"][0])
+
+    # An ask without a reviewer must never turn into a click.
+    with start("denied", False) as proc:
+        send(proc, click(turn(proc), "Save"))
+        result = json.loads(proc.stdout.readline())["result"]
+        assert proc.wait(timeout=5) != 0 and result["outcome"] == "denied"
+    assert not Path("saved").exists()
+
+    # Exercise the actual GTK event handlers and grade their persisted output.
+    with start("write") as proc:
+        target = node(turn(proc), "Title")
+        assert target["editable"]
+        send(proc, dict(tool="set_text", id=target["id"], text="Draft · שלום"))
+        send(proc, click(turn(proc), "Compact view"))
+        view = turn(proc)
+        for _ in range(4):
+            if "checked" in node(view, "Compact view").get("states", []):
+                break
+            send(proc, {"tool": "wait"})
+            view = turn(proc)
+        assert "checked" in node(view, "Compact view")["states"]
+        send(proc, click(view, "Save"))
+        turn(proc)
+        send(proc, dict(tool="finish", summary="Done"))
+        assert json.loads(proc.stdout.readline())["result"]["outcome"] == "finished"
+        assert proc.wait(timeout=5) == 0
+    until(lambda: Path("saved").exists())
+    assert json.loads(Path("saved").read_text()) == ["Draft · שלום", True]
+    assert "private-" not in Path("write.jsonl").read_text()
+    playback = subprocess.check_output([binary, "replay", "write.jsonl", "--json"], env={})
+    assert json.loads(playback.splitlines()[-1])["replay"]["outcome"] == "finished"
+
+    # Even a matching allow rule is stale if the app changes under the model.
+    with start("stale") as proc:
+        pending = click(turn(proc), "Save")
+        Path("change").touch()
+        until(lambda: Path("changed").exists())
+        send(proc, pending)
+        assert proc.wait(timeout=5) != 0
+    events = [json.loads(line)["event"] for line in Path("stale.jsonl").read_text().splitlines()]
+    assert events[-2] == {"type": "gate", "verdict": "allow", "permitted": True}
+    assert events[-1] == {"type": "end", "outcome": "error"}
+    assert len(Path("saved").read_text().splitlines()) == 1
+    print("PASS  GTK discovery, password omission, denial, Unicode edit, toggle, save, replay and stale target")
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--fixture":
+        notebook()
+    else:
+        # A session bus under dbus-run-session has no systemd user manager
+        # to activate the accessibility registry on dbus-broker systems.
+        registry = next(Path(d) / "at-spi2-registryd" for d in
+                        ["/usr/lib", "/usr/libexec", "/usr/lib/at-spi2-core"]
+                        if (Path(d) / "at-spi2-registryd").exists())
+        service = subprocess.Popen([registry])
+        fixture = subprocess.Popen([sys.executable, "-I", __file__, "--fixture"])
+        try:
+            test(sys.argv[1])
+        finally:
+            fixture.terminate()
+            fixture.wait(timeout=5)
+            service.terminate()
+            service.wait(timeout=5)
